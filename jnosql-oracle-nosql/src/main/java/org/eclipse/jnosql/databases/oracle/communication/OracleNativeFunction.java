@@ -57,7 +57,7 @@ import static org.eclipse.jnosql.databases.oracle.communication.TableCreationCon
  *     <li>an attribute-to-attribute comparison ({@link ReferenceToken}) is a validated attribute path, never a
  *     variable;</li>
  *     <li>{@code ADD}, {@code SUBTRACT}, {@code MULTIPLY}, {@code DIVIDE}, {@code NEGATE} and {@code POSITIVE} are
- *     parenthesized SQL operators, and a stored operand that is not a number makes the result null. Integer
+ *     parenthesized SQL operators evaluated only when every stored operand is a number, otherwise the result is null. Integer
  *     arithmetic overflow wraps silently instead of failing as the Java contract does;</li>
  *     <li>{@code CONCAT} uses {@code concat}, and a stored operand that is not a string makes the result null;</li>
  *     <li>{@code LIKE ... ESCAPE} binds a regular expression built by the driver for {@code regex_like}, so the
@@ -94,10 +94,22 @@ final class OracleNativeFunction {
      * A SQL fragment with the variables it binds, in order of appearance.
      * A fragment that is repeated in an expression repeats its variables as well.
      */
-    private record Sql(String text, boolean string, List<FieldValue> params) {
+    // guards are the type checks of the stored numeric operands, evaluated before an arithmetic expression
+    private record Sql(String text, boolean string, List<FieldValue> params, List<String> guards) {
+
+        Sql(String text, boolean string, List<FieldValue> params) {
+            this(text, string, params, List.of());
+        }
 
         static Sql of(String text, boolean string) {
             return new Sql(text, string, List.of());
+        }
+
+        Sql sealed() {
+            if (guards.isEmpty()) {
+                return this;
+            }
+            return new Sql("CASE WHEN " + String.join(" AND ", guards) + " THEN " + text + " END", string, params);
         }
 
         static Sql compose(boolean string, Object... parts) {
@@ -172,7 +184,21 @@ final class OracleNativeFunction {
     }
 
     private Sql comparison(String operator, CriteriaOperand left, CriteriaOperand right) {
-        return Sql.compose(false, expression(left), operator, expression(right));
+        var leftExpression = expression(left);
+        var rightExpression = expression(right);
+        if (!stored(left) || !stored(right)) {
+            return Sql.compose(false, leftExpression, operator, rightExpression);
+        }
+        // Oracle treats two empty sequences as equal, so both stored operands must exist
+        return Sql.compose(false, "(", leftExpression, operator, rightExpression, " AND EXISTS ", leftExpression,
+                " AND EXISTS ", rightExpression, ")");
+    }
+
+    private static boolean stored(CriteriaOperand operand) {
+        return switch (operand) {
+            case CriteriaOperand.Constant constant -> ReferenceTokens.calculated(constant.value()).isPresent();
+            default -> true;
+        };
     }
 
     private Sql like(CriteriaOperand left, CriteriaOperand right) {
@@ -245,6 +271,10 @@ final class OracleNativeFunction {
     }
 
     private Sql function(NativeFunction function) {
+        return translate(function).sealed();
+    }
+
+    private Sql translate(NativeFunction function) {
         var signature = function.signature().orElseThrow(() -> new UnsupportedOperationException(
                 "The " + DATABASE + " driver does not support the native function " + function.name()));
         var arguments = function.arguments();
@@ -284,7 +314,7 @@ final class OracleNativeFunction {
     }
 
     private static Sql scalar(ScalarOperation operation, Sql[] rendered) {
-        return switch (operation) {
+        var arithmetic = switch (operation) {
             case ADD -> Sql.compose(false, "(", rendered[0], " + ", rendered[1], ")");
             case SUBTRACT -> Sql.compose(false, "(", rendered[0], " - ", rendered[1], ")");
             case MULTIPLY -> Sql.compose(false, "(", rendered[0], " * ", rendered[1], ")");
@@ -294,6 +324,14 @@ final class OracleNativeFunction {
             case CONCAT -> concat(rendered[0], rendered[1]);
             case LIKE -> throw new UnsupportedOperationException("LIKE is translated with its escape character");
         };
+        if (operation == ScalarOperation.CONCAT) {
+            return arithmetic;
+        }
+        var guards = new ArrayList<String>();
+        for (Sql operand : rendered) {
+            operand.guards().stream().filter(guard -> !guards.contains(guard)).forEach(guards::add);
+        }
+        return new Sql(arithmetic.text(), false, arithmetic.params(), guards);
     }
 
     private static Sql concat(Sql first, Sql second) {
@@ -397,7 +435,8 @@ final class OracleNativeFunction {
                         && !"LENGTH".equals(nested.function().name().toUpperCase(Locale.ROOT))) {
                     throw unsupportedLength(function);
                 }
-                yield function(nested.function());
+                yield function instanceof ScalarOperation operation && operation != ScalarOperation.CONCAT
+                        ? translate(nested.function()) : function(nested.function());
             }
             case FunctionArgument.Literal literal -> constant(function, index, type, literal.value());
             case FunctionArgument.ValueArgument value -> constant(function, index, type, value.value().get());
@@ -460,10 +499,10 @@ final class OracleNativeFunction {
         return value;
     }
 
-    // a stored value that is not a number must not reach the arithmetic operators
+    // a stored value that is not a number, including a JSON null, is rejected by the arithmetic operators
     private static Sql numericGuard(Sql argument) {
-        return Sql.compose(false, "CASE WHEN ", argument, " IS OF TYPE (ONLY INTEGER, ONLY LONG, ONLY FLOAT, "
-                + "ONLY DOUBLE, ONLY NUMBER) THEN ", argument, " ELSE null END");
+        return new Sql(argument.text(), false, argument.params(), List.of(argument.text()
+                + " IS OF TYPE (ONLY INTEGER, ONLY LONG, ONLY FLOAT, ONLY DOUBLE, ONLY NUMBER)"));
     }
 
     private String attribute(String name) {
