@@ -150,7 +150,7 @@ class OrientNativeFunctionManagerTest {
             var attribute = new FunctionArgument.AttributePath("price");
             return Stream.of(
                     Arguments.of(CriteriaCondition.lt(Element.of("stock", ReferenceToken.of("minimumStock"))),
-                            "(stock < minimumStock)", List.of()),
+                            "(stock < minimumStock AND stock IS NOT NULL AND minimumStock IS NOT NULL)", List.of()),
                     Arguments.of(CriteriaCondition.of(function("MULTIPLY", attribute,
                             new FunctionArgument.AttributePath("quantity")), Condition.GREATER_THAN,
                             new CriteriaOperand.Constant(Value.of(1000))), "((price * quantity) > ?)", List.of(1000)),
