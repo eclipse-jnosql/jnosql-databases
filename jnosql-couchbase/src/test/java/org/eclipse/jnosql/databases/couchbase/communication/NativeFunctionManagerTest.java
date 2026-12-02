@@ -293,7 +293,7 @@ class NativeFunctionManagerTest {
         @ParameterizedTest
         @MethodSource("conditions")
         void shouldDelete(CriteriaCondition condition, String fragment, String params) {
-            manager.delete(new DefaultDeleteQuery("person", condition, List.of()));
+            manager.delete(NativeFunctionQueries.delete("person", condition, List.of()));
 
             captureWithParameters();
             assertSoftly(soft -> {
@@ -309,7 +309,7 @@ class NativeFunctionManagerTest {
                     Element.of("stock", NativeFunction.of("SUBTRACT", attribute("stock"), FunctionArgument.literal(1))),
                     Element.of("name", "Ota"));
 
-            manager.update(new DefaultUpdateQuery("person", sets, CriteriaCondition.eq(Element.of("id", 7))));
+            manager.update(NativeFunctionQueries.update("person", sets, CriteriaCondition.eq(Element.of("id", 7))));
 
             captureWithParameters();
             assertSoftly(soft -> {
@@ -322,7 +322,7 @@ class NativeFunctionManagerTest {
         @Test
         @DisplayName("A calculated assignment can use an existing function")
         void shouldAssignFunction() {
-            manager.update(new DefaultUpdateQuery("person", List.of(Element.of("name",
+            manager.update(NativeFunctionQueries.update("person", List.of(Element.of("name",
                     NativeFunction.of("UPPER", attribute("name")))), CriteriaCondition.eq(Element.of("id", 7))));
 
             captureWithParameters();
@@ -332,7 +332,7 @@ class NativeFunctionManagerTest {
         @Test
         @DisplayName("An ordinary update keeps binding the values")
         void shouldKeepOrdinaryUpdate() {
-            manager.update(new DefaultUpdateQuery("person", List.of(Element.of("name", "Ota")),
+            manager.update(NativeFunctionQueries.update("person", List.of(Element.of("name", "Ota")),
                     CriteriaCondition.eq(Element.of("id", 7))));
 
             captureWithParameters();
@@ -360,7 +360,7 @@ class NativeFunctionManagerTest {
         @MethodSource("rejectedUpdates")
         @DisplayName("An unsupported assignment or predicate is rejected before any query")
         void shouldRejectUpdate(List<Element> sets, CriteriaCondition where) {
-            assertThatThrownBy(() -> manager.update(new DefaultUpdateQuery("person", sets, where)))
+            assertThatThrownBy(() -> manager.update(NativeFunctionQueries.update("person", sets, where)))
                     .isInstanceOf(UnsupportedOperationException.class);
             verify(cluster).bucket("bucket");
             verifyNoMoreInteractions(cluster);
@@ -385,7 +385,7 @@ class NativeFunctionManagerTest {
                         .isInstanceOf(UnsupportedOperationException.class);
                 soft.assertThatThrownBy(() -> manager.count(select(condition)))
                         .isInstanceOf(UnsupportedOperationException.class);
-                soft.assertThatThrownBy(() -> manager.delete(new DefaultDeleteQuery("person", condition,
+                soft.assertThatThrownBy(() -> manager.delete(NativeFunctionQueries.delete("person", condition,
                         List.of()))).isInstanceOf(UnsupportedOperationException.class);
             });
             verify(cluster).bucket("bucket");
