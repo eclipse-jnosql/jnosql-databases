@@ -120,7 +120,7 @@ final class QueryAQLConverter {
             }
             String separator = "";
             var targets = new HashSet<String>();
-            for (Element element : query.sets()) {
+            for (Element element : query.set()) {
                 if (!targets.add(element.name())) {
                     throw new UnsupportedOperationException("The ArangoDB driver does not support more than one "
                             + "assignment to " + element.name());
