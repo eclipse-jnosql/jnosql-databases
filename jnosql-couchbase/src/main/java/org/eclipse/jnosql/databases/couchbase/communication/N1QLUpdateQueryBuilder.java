@@ -53,9 +53,9 @@ record N1QLUpdateQueryBuilder(UpdateQuery query, String database, String scope) 
                 .append(" AS ").append(alias);
 
         n1ql.append(" SET ");
-        requireSafeAssignments(query.sets());
+        requireSafeAssignments(query.set());
         var translator = N1QLNativeFunction.of(alias, params);
-        String updates = query.sets().stream()
+        String updates = query.set().stream()
                 .map(element -> {
                     String name =  identifierOf(alias, element.name());
                     var calculated = ReferenceTokens.calculated(element.value());
