@@ -23,7 +23,6 @@ import org.eclipse.jnosql.communication.semistructured.CriteriaCondition;
 import org.eclipse.jnosql.communication.semistructured.CriteriaOperand;
 import org.eclipse.jnosql.communication.semistructured.NativeFunctionQueries;
 import org.eclipse.jnosql.communication.semistructured.DefaultSelectQuery;
-import org.eclipse.jnosql.communication.semistructured.DefaultUpdateQuery;
 import org.eclipse.jnosql.communication.semistructured.Element;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.DisplayName;
@@ -166,7 +165,7 @@ class OrientNativeFunctionManagerTest {
         void shouldReachTheDatabase(CriteriaCondition condition, String fragment, List<Object> parameters) {
             manager.select(select(condition, false)).toList();
             manager.count(select(condition, true));
-            manager.delete(new DefaultDeleteQuery("person", condition, List.of()));
+            manager.delete(NativeFunctionQueries.delete("person", condition, List.of()));
 
             assertSoftly(soft -> {
                 soft.assertThat(MockedOrientProducer.commands()).hasSize(3);
@@ -190,7 +189,7 @@ class OrientNativeFunctionManagerTest {
         @MethodSource("calculated")
         @DisplayName("Calculated assignments are rejected before any connection or command")
         void shouldRejectCalculatedUpdate(List<Element> sets, CriteriaCondition where) {
-            assertThatThrownBy(() -> manager.update(new DefaultUpdateQuery("person", sets, where)))
+            assertThatThrownBy(() -> manager.update(NativeFunctionQueries.update("person", sets, where)))
                     .isInstanceOf(UnsupportedOperationException.class);
             assertSoftly(soft -> {
                 soft.assertThat(MockedOrientProducer.acquisitions()).isZero();
@@ -211,7 +210,7 @@ class OrientNativeFunctionManagerTest {
                         .isInstanceOf(UnsupportedOperationException.class);
                 soft.assertThatThrownBy(() -> manager.count(select(condition, true)))
                         .isInstanceOf(UnsupportedOperationException.class);
-                soft.assertThatThrownBy(() -> manager.delete(new DefaultDeleteQuery("person", condition, List.of())))
+                soft.assertThatThrownBy(() -> manager.delete(NativeFunctionQueries.delete("person", condition, List.of())))
                         .isInstanceOf(UnsupportedOperationException.class);
                 soft.assertThat(MockedOrientProducer.acquisitions()).isZero();
                 soft.assertThat(MockedOrientProducer.commands()).isEmpty();
