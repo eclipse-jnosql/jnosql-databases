@@ -275,16 +275,16 @@ public class DefaultDynamoDBDatabaseManager implements DynamoDBDatabaseManager {
      * assignments and the restriction are validated before any request, and a missing item is left unchanged.
      *
      * @param query the update
+     * @return the updated entities
      * @throws UnsupportedOperationException when an assignment or the restriction has no native equivalent
      */
     @Override
-    public void update(UpdateQuery query) {
+    public Iterable<CommunicationEntity> update(UpdateQuery query) {
         requireNonNull(query, "query is required");
-        if (!DynamoDBUpdateExpression.isCalculated(query.sets())) {
-            DynamoDBDatabaseManager.super.update(query);
-            return;
+        if (!DynamoDBUpdateExpression.isCalculated(query.set())) {
+            return DynamoDBDatabaseManager.super.update(query);
         }
-        var where = query.where().orElseThrow(() -> new UnsupportedOperationException(
+        var where = query.condition().orElseThrow(() -> new UnsupportedOperationException(
                 "A DynamoDB calculated update requires the primary key restriction"));
         var key = DynamoDBUpdateExpression.key(where);
         var keySchema = tables.computeIfAbsent(query.name(), this::getDescribeTableResponse).table().keySchema().stream()
@@ -293,9 +293,9 @@ public class DefaultDynamoDBDatabaseManager implements DynamoDBDatabaseManager {
             throw new UnsupportedOperationException("A DynamoDB calculated update requires an equality on every "
                     + "primary key attribute " + keySchema);
         }
-        var update = DynamoDBUpdateExpression.of(query.sets(), Set.copyOf(keySchema));
+        var update = DynamoDBUpdateExpression.of(query.set(), Set.copyOf(keySchema));
         var names = new HashMap<>(update.names());
-        names.put("#key", keySchema.getFirst());
+        names.put("#key", keySchema.get(0));
         try {
             dynamoDbClient().updateItem(UpdateItemRequest.builder()
                     .tableName(query.name())
@@ -308,6 +308,7 @@ public class DefaultDynamoDBDatabaseManager implements DynamoDBDatabaseManager {
         } catch (ConditionalCheckFailedException exception) {
             // no item has the key, so the update matches nothing instead of creating an item
         }
+        return select(query.toSelectQuery()).toList();
     }
 
     @Override
