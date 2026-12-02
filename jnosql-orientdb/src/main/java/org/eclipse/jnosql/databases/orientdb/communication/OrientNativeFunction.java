@@ -145,7 +145,18 @@ final class OrientNativeFunction {
 
     private String comparison(String operator, CriteriaOperand left, CriteriaOperand right) {
         var leftExpression = expression(left);
-        return leftExpression + operator + expression(right);
+        var rightExpression = expression(right);
+        if (left instanceof CriteriaOperand.Attribute && reference(right)) {
+            // OrientDB evaluates two null values as ordered equal, so both attributes must have a value
+            return leftExpression + operator + rightExpression + " AND " + leftExpression + " IS NOT NULL AND "
+                    + rightExpression + " IS NOT NULL";
+        }
+        return leftExpression + operator + rightExpression;
+    }
+
+    private static boolean reference(CriteriaOperand operand) {
+        return operand instanceof CriteriaOperand.Constant constant
+                && ReferenceTokens.calculated(constant.value()).isPresent();
     }
 
     private String like(CriteriaOperand left, CriteriaOperand right) {
