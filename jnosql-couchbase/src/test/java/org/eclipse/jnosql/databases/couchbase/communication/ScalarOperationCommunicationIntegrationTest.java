@@ -22,9 +22,8 @@ import org.eclipse.jnosql.communication.function.NativeFunction;
 import org.eclipse.jnosql.communication.semistructured.CommunicationEntity;
 import org.eclipse.jnosql.communication.semistructured.CriteriaCondition;
 import org.eclipse.jnosql.communication.semistructured.CriteriaOperand;
-import org.eclipse.jnosql.communication.semistructured.DefaultDeleteQuery;
+import org.eclipse.jnosql.communication.semistructured.NativeFunctionQueries;
 import org.eclipse.jnosql.communication.semistructured.DefaultSelectQuery;
-import org.eclipse.jnosql.communication.semistructured.DefaultUpdateQuery;
 import org.eclipse.jnosql.communication.semistructured.Element;
 import org.junit.jupiter.api.BeforeAll;
 import org.junit.jupiter.api.BeforeEach;
@@ -70,7 +69,7 @@ class ScalarOperationCommunicationIntegrationTest {
 
     @BeforeEach
     void insertDataset() {
-        manager.delete(new DefaultDeleteQuery(PRODUCTS, null, List.of()));
+        manager.delete(NativeFunctionQueries.delete(PRODUCTS, null, List.of()));
         awaitCount(0);
         product(1, "Otavio", "Santana", "ABC_1", 10, 120, 5, 10, 1000, 850);
         product(2, "Ana", "Silva", "ABCD1", 10, 100, 10, 10, 500, 450);
@@ -381,7 +380,7 @@ class ScalarOperationCommunicationIntegrationTest {
             var set = Element.of("stock", NativeFunction.of("SUBTRACT", attribute("stock"),
                     FunctionArgument.literal(1)));
 
-            manager.update(new DefaultUpdateQuery(PRODUCTS, List.of(set), id(1)));
+            manager.update(NativeFunctionQueries.update(PRODUCTS, List.of(set), id(1)));
 
             await().atMost(Duration.ofSeconds(30)).untilAsserted(() -> assertSoftly(soft -> {
                 soft.assertThat(value(1, "stock")).isEqualTo(4.0);
@@ -396,7 +395,7 @@ class ScalarOperationCommunicationIntegrationTest {
         void shouldUppercase() {
             var set = Element.of("lastName", NativeFunction.of("UPPER", attribute("lastName")));
 
-            manager.update(new DefaultUpdateQuery(PRODUCTS, List.of(set), id(1)));
+            manager.update(NativeFunctionQueries.update(PRODUCTS, List.of(set), id(1)));
 
             await().atMost(Duration.ofSeconds(30)).untilAsserted(() -> assertSoftly(soft -> {
                 soft.assertThat(value(1, "lastName")).isEqualTo("SANTANA");
@@ -407,7 +406,7 @@ class ScalarOperationCommunicationIntegrationTest {
         @Test
         @DisplayName("SET stock = minimumStock copies the attribute")
         void shouldCopyAttribute() {
-            manager.update(new DefaultUpdateQuery(PRODUCTS,
+            manager.update(NativeFunctionQueries.update(PRODUCTS,
                     List.of(Element.of("stock", ReferenceToken.of("minimumStock"))), id(1)));
 
             await().atMost(Duration.ofSeconds(30)).untilAsserted(() -> assertSoftly(soft -> {
@@ -423,7 +422,7 @@ class ScalarOperationCommunicationIntegrationTest {
             var calculated = Element.of("stock", NativeFunction.of("MULTIPLY", attribute("stock"),
                     FunctionArgument.literal(2)));
 
-            manager.update(new DefaultUpdateQuery(PRODUCTS, List.of(calculated, Element.of("flag", true)), id(2)));
+            manager.update(NativeFunctionQueries.update(PRODUCTS, List.of(calculated, Element.of("flag", true)), id(2)));
 
             await().atMost(Duration.ofSeconds(30)).untilAsserted(() -> assertSoftly(soft -> {
                 soft.assertThat(value(2, "stock")).isEqualTo(20.0);
@@ -439,7 +438,7 @@ class ScalarOperationCommunicationIntegrationTest {
             var swap = List.of(Element.of("stock", ReferenceToken.of("minimumStock")),
                     Element.of("minimumStock", ReferenceToken.of("stock")));
 
-            assertThatThrownBy(() -> manager.update(new DefaultUpdateQuery(PRODUCTS, swap, id(1))))
+            assertThatThrownBy(() -> manager.update(NativeFunctionQueries.update(PRODUCTS, swap, id(1))))
                     .isInstanceOf(UnsupportedOperationException.class);
             assertSoftly(soft -> {
                 soft.assertThat(value(1, "stock")).isEqualTo(5.0);
@@ -455,7 +454,7 @@ class ScalarOperationCommunicationIntegrationTest {
             var set = Element.of("stock", NativeFunction.of("SUBTRACT", attribute("stock"),
                     FunctionArgument.literal(1)));
 
-            manager.update(new DefaultUpdateQuery(PRODUCTS, List.of(set), condition));
+            manager.update(NativeFunctionQueries.update(PRODUCTS, List.of(set), condition));
 
             await().atMost(Duration.ofSeconds(30)).untilAsserted(() -> assertSoftly(soft -> {
                 soft.assertThat(value(1, "stock")).isEqualTo(4.0);
@@ -470,7 +469,7 @@ class ScalarOperationCommunicationIntegrationTest {
             var set = Element.of("stock", NativeFunction.of("SUBTRACT", attribute("stock"),
                     FunctionArgument.literal(1)));
 
-            manager.update(new DefaultUpdateQuery(PRODUCTS,
+            manager.update(NativeFunctionQueries.update(PRODUCTS,
                     List.of(set, Element.of("reserved", ReferenceToken.of("minimumStock"))), id(1)));
 
             await().atMost(Duration.ofSeconds(30)).untilAsserted(() -> assertSoftly(soft -> {
@@ -482,7 +481,7 @@ class ScalarOperationCommunicationIntegrationTest {
         @Test
         @DisplayName("An ordinary update keeps its behaviour")
         void shouldKeepOrdinaryUpdate() {
-            manager.update(new DefaultUpdateQuery(PRODUCTS, List.of(Element.of("lastName", "Changed")), id(1)));
+            manager.update(NativeFunctionQueries.update(PRODUCTS, List.of(Element.of("lastName", "Changed")), id(1)));
 
             await().atMost(Duration.ofSeconds(30)).untilAsserted(() -> assertSoftly(soft -> {
                 soft.assertThat(value(1, "lastName")).isEqualTo("Changed");
@@ -496,7 +495,7 @@ class ScalarOperationCommunicationIntegrationTest {
             var condition = compare(function("SUBTRACT", attribute("stock"), attribute("minimumStock")),
                     Condition.LESSER_THAN, constant(0));
 
-            var deleted = manager.deleteAndCount(new DefaultDeleteQuery(PRODUCTS, condition, List.of()));
+            var deleted = manager.deleteAndCount(NativeFunctionQueries.delete(PRODUCTS, condition, List.of()));
 
             await().atMost(Duration.ofSeconds(30)).untilAsserted(() -> assertSoftly(soft -> {
                 soft.assertThat(deleted).isEqualTo(1);
@@ -519,7 +518,7 @@ class ScalarOperationCommunicationIntegrationTest {
                     FunctionArgument.literal(1)));
             var unsupported = compare(function("SOUNDEX", attribute("lastName")), Condition.EQUALS, constant("S"));
 
-            assertThatThrownBy(() -> manager.update(new DefaultUpdateQuery(PRODUCTS, List.of(set), unsupported)))
+            assertThatThrownBy(() -> manager.update(NativeFunctionQueries.update(PRODUCTS, List.of(set), unsupported)))
                     .isInstanceOf(UnsupportedOperationException.class);
             assertThat(value(1, "stock")).isEqualTo(5.0);
         }
