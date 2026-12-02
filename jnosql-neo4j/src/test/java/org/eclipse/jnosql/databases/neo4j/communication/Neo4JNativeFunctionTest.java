@@ -363,9 +363,9 @@ class Neo4JNativeFunctionTest {
                 soft.assertThatThrownBy(() -> manager.select(
                         new DefaultSelectQuery(0, 0, "person", List.of(), List.of(), condition, false)))
                         .isInstanceOf(UnsupportedOperationException.class);
-                soft.assertThatThrownBy(() -> manager.delete(new DefaultDeleteQuery("person", condition, List.of())))
+                soft.assertThatThrownBy(() -> manager.delete(NativeFunctionQueries.delete("person", condition, List.of())))
                         .isInstanceOf(UnsupportedOperationException.class);
-                soft.assertThatThrownBy(() -> manager.update(new DefaultUpdateQuery("person",
+                soft.assertThatThrownBy(() -> manager.update(NativeFunctionQueries.update("person",
                         List.of(Element.of("flag", true)), condition)))
                         .isInstanceOf(UnsupportedOperationException.class);
             });
@@ -396,18 +396,18 @@ class Neo4JNativeFunctionTest {
         var where = CriteriaCondition.eq(Element.of("id", 1));
         return Stream.of(
                 Arguments.of("decrement", List.of(calculated("stock", NativeFunction.of("SUBTRACT", attr("stock"),
-                        value(1)))), where, "MATCH (e:person) WHERE e.id = $id SET e.stock = (e.stock - $nf)",
+                        value(1)))), where, "MATCH (e:person) WHERE e.id = $id SET e.stock = (e.stock - $nf) RETURN e",
                         Map.of("id", 1, "nf", 1)),
                 Arguments.of("function", List.of(calculated("name", NativeFunction.of("UPPER", attr("name")))), where,
-                        "MATCH (e:person) WHERE e.id = $id SET e.name = toUpper(e.name)", Map.of("id", 1)),
+                        "MATCH (e:person) WHERE e.id = $id SET e.name = toUpper(e.name) RETURN e", Map.of("id", 1)),
                 Arguments.of("reference copy", List.of(Element.of("backup", ReferenceToken.of("name"))), where,
-                        "MATCH (e:person) WHERE e.id = $id SET e.backup = e.name", Map.of("id", 1)),
+                        "MATCH (e:person) WHERE e.id = $id SET e.backup = e.name RETURN e", Map.of("id", 1)),
                 Arguments.of("mixed with an ordinary assignment", List.of(Element.of("flag", true),
                         calculated("stock", NativeFunction.of("MULTIPLY", attr("stock"), value(2)))), where,
-                        "MATCH (e:person) WHERE e.id = $id SET e.flag = $flag, e.stock = (e.stock * $nf)",
+                        "MATCH (e:person) WHERE e.id = $id SET e.flag = $flag, e.stock = (e.stock * $nf) RETURN e",
                         Map.of("id", 1, "flag", true, "nf", 2)),
                 Arguments.of("ordinary only", List.of(Element.of("flag", true)), where,
-                        "MATCH (e:person) WHERE e.id = $id SET e.flag = $flag", Map.of("id", 1, "flag", true)));
+                        "MATCH (e:person) WHERE e.id = $id SET e.flag = $flag RETURN e", Map.of("id", 1, "flag", true)));
     }
 
     static Stream<Arguments> unsupportedUpdates() {
@@ -437,7 +437,7 @@ class Neo4JNativeFunctionTest {
                              Map<String, Object> expected) {
             Map<String, Object> parameters = new HashMap<>();
 
-            var actual = Neo4JQueryBuilder.INSTANCE.buildQuery(new DefaultUpdateQuery("person", sets, where),
+            var actual = Neo4JQueryBuilder.INSTANCE.buildQuery(NativeFunctionQueries.update("person", sets, where),
                     parameters);
 
             assertSoftly(soft -> {
@@ -453,7 +453,7 @@ class Neo4JNativeFunctionTest {
             var session = mock(Session.class);
             var manager = new DefaultNeo4JDatabaseManager(session, "neo4j");
 
-            assertSoftly(soft -> soft.assertThatThrownBy(() -> manager.update(new DefaultUpdateQuery("person", sets,
+            assertSoftly(soft -> soft.assertThatThrownBy(() -> manager.update(NativeFunctionQueries.update("person", sets,
                     CriteriaCondition.eq(Element.of("id", 1))))).isInstanceOf(UnsupportedOperationException.class));
             verifyNoInteractions(session);
         }
@@ -463,10 +463,13 @@ class Neo4JNativeFunctionTest {
         void shouldReachTheDriver() {
             var session = mock(Session.class);
             var tx = mock(Transaction.class);
+            var result = mock(org.neo4j.driver.Result.class);
             when(session.beginTransaction()).thenReturn(tx);
+            when(tx.run(anyString(), any(Value.class))).thenReturn(result);
+            when(result.list(any())).thenReturn(new ArrayList<>());
             var manager = new DefaultNeo4JDatabaseManager(session, "neo4j");
 
-            manager.update(new DefaultUpdateQuery("person", List.of(calculated("stock",
+            manager.update(NativeFunctionQueries.update("person", List.of(calculated("stock",
                     NativeFunction.of("SUBTRACT", attr("stock"), value(1)))),
                     CriteriaCondition.eq(Element.of("id", 7))));
 
@@ -475,7 +478,7 @@ class Neo4JNativeFunctionTest {
             verify(tx).run(cypher.capture(), params.capture());
             assertSoftly(soft -> {
                 soft.assertThat(cypher.getValue())
-                        .isEqualTo("MATCH (e:person) WHERE e.id = $id SET e.stock = (e.stock - $nf)");
+                        .isEqualTo("MATCH (e:person) WHERE e.id = $id SET e.stock = (e.stock - $nf) RETURN e");
                 soft.assertThat(params.getValue().get("id").asInt()).isEqualTo(7);
                 soft.assertThat(params.getValue().get("nf").asInt()).isEqualTo(1);
             });
