@@ -16,7 +16,9 @@
 package org.eclipse.jnosql.databases.dynamodb.communication;
 
 import org.eclipse.jnosql.communication.Condition;
+import org.eclipse.jnosql.communication.ReferenceToken;
 import org.eclipse.jnosql.communication.TypeReference;
+import org.eclipse.jnosql.communication.driver.ReferenceTokens;
 import org.eclipse.jnosql.communication.semistructured.CriteriaCondition;
 import org.eclipse.jnosql.communication.semistructured.Element;
 import software.amazon.awssdk.services.dynamodb.model.AttributeValue;
@@ -102,6 +104,7 @@ abstract class DynamoDBQueryBuilder implements Supplier<DynamoDBQuery> {
                              StringBuilder filterExpression,
                              Map<String, String> expressionAttributeNames,
                              Map<String, AttributeValue> expressionAttributeValues) {
+        requireNoReference(element);
         var name = element.name();
 
         var attributeName = nextAttributeName(expressionAttributeNames);
@@ -145,6 +148,7 @@ abstract class DynamoDBQueryBuilder implements Supplier<DynamoDBQuery> {
                                   StringBuilder filterExpression,
                                   Map<String, String> expressionAttributeNames,
                                   Map<String, AttributeValue> expressionAttributeValues) {
+        requireNoReference(element);
 
         var name = element.name();
 
@@ -170,6 +174,7 @@ abstract class DynamoDBQueryBuilder implements Supplier<DynamoDBQuery> {
                                StringBuilder filterExpression,
                                Map<String, String> expressionAttributeNames,
                                Map<String, AttributeValue> expressionAttributeValues) {
+        requireNoReference(element);
 
         var name = element.name();
         var value = toAttributeValue(element.get());
@@ -192,6 +197,12 @@ abstract class DynamoDBQueryBuilder implements Supplier<DynamoDBQuery> {
                              Map<String, AttributeValue> expressionAttributeValues) {
 
         var name = element.name();
+        var reference = ReferenceTokens.calculated(element.value());
+        if (reference.isPresent()) {
+            referenceComparison(operator, element, reference.get(), filterExpression, expressionAttributeNames);
+            return;
+        }
+        requireNoReference(element);
         var value = toAttributeValue(element.get());
 
         var attributeName = nextAttributeName(expressionAttributeNames);
@@ -201,6 +212,26 @@ abstract class DynamoDBQueryBuilder implements Supplier<DynamoDBQuery> {
         expressionAttributeNames.put(attributeName, name);
         expressionAttributeValues.put(attributeValueName, value);
 
+    }
+
+    // DynamoDB expressions compare two attribute paths natively
+    private void referenceComparison(String operator, Element element, Object reference,
+                                     StringBuilder filterExpression, Map<String, String> expressionAttributeNames) {
+        if (!(reference instanceof ReferenceToken token)) {
+            throw new UnsupportedOperationException("DynamoDB predicates do not support a calculation as a value");
+        }
+        var left = nextAttributeName(expressionAttributeNames);
+        expressionAttributeNames.put(left, element.name());
+        var right = nextAttributeName(expressionAttributeNames);
+        expressionAttributeNames.put(right, token.value());
+        filterExpression.append(left).append(operator).append(right);
+    }
+
+    private static void requireNoReference(Element element) {
+        if (ReferenceTokens.contains(element.value())) {
+            throw new UnsupportedOperationException("DynamoDB supports an attribute reference only in a comparison "
+                    + "with =, <, <=, > or >=");
+        }
     }
 
     protected String nextAttributeName(Map<String, String> expressionAttributeNames) {
