@@ -16,6 +16,7 @@ package org.eclipse.jnosql.databases.influxdb.communication;
 
 import jakarta.data.Sort;
 import org.eclipse.jnosql.communication.Condition;
+import org.eclipse.jnosql.communication.ReferenceToken;
 import org.eclipse.jnosql.communication.Value;
 import org.eclipse.jnosql.communication.function.FunctionArgument;
 import org.eclipse.jnosql.communication.function.NativeFunction;
@@ -31,6 +32,8 @@ import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.Arguments;
 import org.junit.jupiter.params.provider.MethodSource;
 
+import java.math.BigDecimal;
+import java.math.BigInteger;
 import java.time.Instant;
 import java.util.ArrayList;
 import java.util.List;
@@ -267,6 +270,141 @@ class InfluxDBNativeFunctionTest {
             var rendered = select(eq(fn("RIGHT", attr("name"), value(Long.MAX_VALUE)), constant("A")));
 
             assertThat(rendered.parameters().get(0)).isEqualTo(Long.MAX_VALUE);
+        }
+    }
+
+    private static CriteriaCondition compare(CriteriaOperand left, Condition condition, Object value) {
+        return CriteriaCondition.of(left, condition, constant(value));
+    }
+
+    static Stream<Arguments> scalar() {
+        var like = compare(fn("LIKE", attr("code"), value("ABC!_%"), value("!")), Condition.EQUALS, true);
+        return Stream.of(
+                Arguments.of("attribute comparison",
+                        CriteriaCondition.lt(Element.of("stock", ReferenceToken.of("minimumStock"))),
+                        "(\"stock\" < \"minimumStock\")", List.of()),
+                Arguments.of("MULTIPLY",
+                        compare(fn("MULTIPLY", attr("price"), attr("quantity")), Condition.GREATER_THAN, 1000),
+                        "((\"price\" * \"quantity\") > CAST($p0 AS BIGINT))", List.of(1000L)),
+                Arguments.of("SUBTRACT nested in ABS",
+                        compare(fn("ABS", nested("SUBTRACT", attr("income"), attr("expenses"))),
+                                Condition.GREATER_THAN, 100),
+                        "(abs((\"income\" - \"expenses\")) > CAST($p0 AS BIGINT))", List.of(100L)),
+                Arguments.of("ADD with a value", compare(fn("ADD", attr("a"), value(1)), Condition.EQUALS, 3),
+                        "((\"a\" + CAST($p0 AS BIGINT)) = CAST($p1 AS BIGINT))", List.of(1L, 3L)),
+                Arguments.of("DIVIDE by a double",
+                        compare(fn("DIVIDE", attr("total"), value(2.5)), Condition.GREATER_THAN, 10),
+                        "((\"total\" / CAST($p0 AS DOUBLE)) > CAST($p1 AS BIGINT))", List.of(2.5D, 10L)),
+                Arguments.of("NEGATE", compare(fn("NEGATE", attr("price")), Condition.LESSER_THAN, 0),
+                        "((-\"price\") < CAST($p0 AS BIGINT))", List.of(0L)),
+                Arguments.of("POSITIVE", compare(fn("POSITIVE", attr("price")), Condition.LESSER_THAN, 0),
+                        "((\"price\" * 1) < CAST($p0 AS BIGINT))", List.of(0L)),
+                Arguments.of("CONCAT of attributes", compare(fn("CONCAT", nested("CONCAT", attr("firstName"),
+                        value(" ")), attr("lastName")), Condition.EQUALS, "Ota Santana"),
+                        "(((\"firstName\" || $p0) || \"lastName\") = $p1)", List.of(" ", "Ota Santana")),
+                Arguments.of("LIKE ESCAPE", like, "(\"code\" ~ $p0)", List.of("(?s)\\AABC_.*\\z")),
+                Arguments.of("NOT LIKE ESCAPE", like.negate(), "NOT ((\"code\" ~ $p0))",
+                        List.of("(?s)\\AABC_.*\\z")),
+                Arguments.of("LIKE ESCAPE quotes the regular expression metacharacters",
+                        compare(fn("LIKE", attr("code"), value("a.b*"), value("!")), Condition.EQUALS, true),
+                        "(\"code\" ~ $p0)", List.of("(?s)\\Aa\\.b\\*\\z")),
+                Arguments.of("LIKE ESCAPE with a literal wildcard",
+                        compare(fn("LIKE", attr("code"), value("100!%"), value("!")), Condition.EQUALS, true),
+                        "(\"code\" ~ $p0)", List.of("(?s)\\A100%\\z")));
+    }
+
+    static Stream<Arguments> unsupportedScalar() {
+        return Stream.of(
+                Arguments.of("DIVIDE integers", compare(fn("DIVIDE", attr("a"), value(2)), Condition.EQUALS, 1)),
+                Arguments.of("DIVIDE by zero", compare(fn("DIVIDE", attr("a"), value(0.0)), Condition.EQUALS, 1)),
+                Arguments.of("DIVIDE by an attribute",
+                        compare(fn("DIVIDE", attr("a"), attr("b")), Condition.EQUALS, 1)),
+                Arguments.of("BigDecimal", compare(fn("MULTIPLY", attr("a"), value(new BigDecimal("1.5"))),
+                        Condition.EQUALS, 1)),
+                Arguments.of("BigInteger beyond a long", compare(fn("MULTIPLY", attr("a"),
+                        value(BigInteger.TWO.pow(70))), Condition.EQUALS, 1)),
+                Arguments.of("null operand", compare(fn("MULTIPLY", attr("a"), value(null)), Condition.EQUALS, 1)),
+                Arguments.of("temporal identifier in a calculation",
+                        compare(fn("ADD", attr("_id"), value(1)), Condition.EQUALS, 1)),
+                Arguments.of("temporal identifier as a reference",
+                        CriteriaCondition.lt(Element.of("_id", ReferenceToken.of("other")))),
+                Arguments.of("reference to the temporal identifier",
+                        CriteriaCondition.lt(Element.of("a", ReferenceToken.of("_id")))),
+                Arguments.of("LIKE ESCAPE false", compare(fn("LIKE", attr("a"), value("x"), value("!")),
+                        Condition.EQUALS, false)),
+                Arguments.of("LIKE ESCAPE greater", compare(fn("LIKE", attr("a"), value("x"), value("!")),
+                        Condition.GREATER_THAN, true)),
+                Arguments.of("LIKE ESCAPE with an attribute pattern",
+                        compare(fn("LIKE", attr("a"), attr("b"), value("!")), Condition.EQUALS, true)),
+                Arguments.of("LIKE ESCAPE with a null pattern",
+                        compare(fn("LIKE", attr("a"), value(null), value("!")), Condition.EQUALS, true)),
+                Arguments.of("LIKE ESCAPE on the right operand",
+                        eq(attrOperand("a"), fn("LIKE", attr("b"), value("x"), value("!")))),
+                Arguments.of("LIKE on a reference", CriteriaCondition.like(Element.of("a", ReferenceToken.of("b")))),
+                Arguments.of("calculation in a group", CriteriaCondition.or(
+                        CriteriaCondition.eq(Element.of("location", "Lisbon")),
+                        compare(fn("DIVIDE", attr("a"), value(2)), Condition.EQUALS, 1))));
+    }
+
+    @Nested
+    @DisplayName("Given scalar operations")
+    class ScalarOperations {
+
+        @ParameterizedTest(name = "{0}")
+        @MethodSource("org.eclipse.jnosql.databases.influxdb.communication.InfluxDBNativeFunctionTest#scalar")
+        void shouldRenderAndBind(String name, CriteriaCondition condition, String sql, List<Object> parameters) {
+            var rendered = select(condition);
+
+            assertSoftly(soft -> {
+                soft.assertThat(rendered.statement()).isEqualTo("SELECT * FROM \"" + TABLE + "\" WHERE " + sql);
+                soft.assertThat(rendered.parameters()).containsExactlyElementsOf(parameters);
+            });
+        }
+
+        @ParameterizedTest(name = "{0}")
+        @MethodSource("org.eclipse.jnosql.databases.influxdb.communication.InfluxDBNativeFunctionTest#unsupportedScalar")
+        void shouldRejectWithUnsupportedOperation(String name, CriteriaCondition condition) {
+            assertSoftly(soft -> {
+                soft.assertThatThrownBy(() -> select(condition)).isInstanceOf(UnsupportedOperationException.class);
+                soft.assertThatThrownBy(() -> count(condition)).isInstanceOf(UnsupportedOperationException.class);
+            });
+        }
+
+        @Test
+        @DisplayName("An attribute reference is a column and never a bound string")
+        void shouldNotBindReference() {
+            var rendered = select(CriteriaCondition.gte(Element.of("stock", ReferenceToken.of("minimumStock"))));
+
+            assertThat(rendered.parameters()).isEmpty();
+        }
+
+        @Test
+        @DisplayName("A malformed escape keeps the core validation contract")
+        void shouldRejectMalformedEscape() {
+            assertSoftly(soft -> {
+                soft.assertThatThrownBy(() -> select(compare(fn("LIKE", attr("a"), value("x!"), value("!")),
+                        Condition.EQUALS, true))).isInstanceOf(IllegalArgumentException.class);
+                soft.assertThatThrownBy(() -> select(compare(fn("LIKE", attr("a"), value("x"), value("ab")),
+                        Condition.EQUALS, true))).isInstanceOf(IllegalArgumentException.class);
+            });
+        }
+
+        @Test
+        @DisplayName("A calculation keeps the temporal restriction, ordering and limits")
+        void shouldKeepTemporalRestriction() {
+            var instant = Instant.parse("2026-01-01T00:00:00Z");
+            var condition = CriteriaCondition.and(CriteriaCondition.gte(Element.of("_id", instant)),
+                    compare(fn("MULTIPLY", attr("price"), attr("quantity")), Condition.GREATER_THAN, 1000));
+            var query = new DefaultSelectQuery(5, 2, TABLE, List.of(), List.of(Sort.desc("_id")), condition, false);
+
+            var converted = InfluxDBQueryConverter.convert(query);
+
+            assertSoftly(soft -> {
+                soft.assertThat(converted.statement()).isEqualTo("SELECT * FROM \"temperature\" WHERE (\"time\" >= $p0 "
+                        + "AND ((\"price\" * \"quantity\") > CAST($p1 AS BIGINT))) ORDER BY \"time\" DESC LIMIT 5 OFFSET 2");
+                soft.assertThat(converted.parameters()).containsExactly(
+                        java.util.Map.entry("p0", instant.toString()), java.util.Map.entry("p1", 1000L));
+            });
         }
     }
 }
