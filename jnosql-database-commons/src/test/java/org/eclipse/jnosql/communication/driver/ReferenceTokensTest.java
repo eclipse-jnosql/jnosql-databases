@@ -54,6 +54,14 @@ class ReferenceTokensTest {
         }
 
         @Test
+        @DisplayName("When a reference token is nested in collections or maps, then it is detected")
+        void shouldDetectNestedReference() {
+            assertThat(ReferenceTokens.contains(Value.of(List.of(List.of(ReferenceToken.of("limit")))))).isTrue();
+            assertThat(ReferenceTokens.contains(Value.of(java.util.Map.of("k", List.of(ReferenceToken.of("limit"))))))
+                    .isTrue();
+        }
+
+        @Test
         @DisplayName("When it is an ordinary value, then it is not detected")
         void shouldNotDetectOrdinaryValues() {
             assertThat(ReferenceTokens.contains(Value.of("minimumStock"))).isFalse();
