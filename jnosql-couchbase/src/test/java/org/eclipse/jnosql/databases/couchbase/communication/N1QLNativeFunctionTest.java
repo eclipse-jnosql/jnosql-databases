@@ -413,8 +413,8 @@ class N1QLNativeFunctionTest {
     private static N1QLQuery updateSets(List<Element> sets, CriteriaCondition condition) {
         UpdateQuery query = mock(UpdateQuery.class);
         when(query.name()).thenReturn("person");
-        when(query.sets()).thenReturn(sets);
-        when(query.where()).thenReturn(Optional.of(condition));
+        when(query.set()).thenReturn(sets);
+        when(query.condition()).thenReturn(Optional.of(condition));
         return new N1QLUpdateQueryBuilder(query, "bucket", "scope").get();
     }
 
