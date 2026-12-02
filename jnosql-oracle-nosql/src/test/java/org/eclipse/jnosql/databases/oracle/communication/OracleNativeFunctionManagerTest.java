@@ -25,6 +25,7 @@ import oracle.nosql.driver.ops.QueryRequest;
 import oracle.nosql.driver.ops.QueryResult;
 import oracle.nosql.driver.values.FieldValue;
 import org.eclipse.jnosql.communication.Condition;
+import org.eclipse.jnosql.communication.ReferenceToken;
 import org.eclipse.jnosql.communication.Value;
 import org.eclipse.jnosql.communication.function.FunctionArgument;
 import org.eclipse.jnosql.communication.function.NativeFunction;
@@ -32,6 +33,8 @@ import org.eclipse.jnosql.communication.semistructured.CriteriaCondition;
 import org.eclipse.jnosql.communication.semistructured.CriteriaOperand;
 import org.eclipse.jnosql.communication.semistructured.DefaultDeleteQuery;
 import org.eclipse.jnosql.communication.semistructured.DefaultSelectQuery;
+import org.eclipse.jnosql.communication.semistructured.DefaultUpdateQuery;
+import org.eclipse.jnosql.communication.semistructured.Element;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Nested;
@@ -260,6 +263,73 @@ class OracleNativeFunctionManagerTest {
             assertThatThrownBy(() -> manager.delete(new DefaultDeleteQuery("person", condition, List.of())))
                     .isInstanceOf(UnsupportedOperationException.class);
             assertThatThrownBy(() -> manager.deleteAndCount(new DefaultDeleteQuery("person", condition, List.of())))
+                    .isInstanceOf(UnsupportedOperationException.class);
+            verifyNoInteractions(handle);
+        }
+    }
+
+    @Nested
+    @DisplayName("Given scalar operations and calculated updates")
+    class ScalarOperations {
+
+        static Stream<Arguments> scalar() {
+            return Stream.of(
+                    Arguments.of(CriteriaCondition.lt(Element.of("stock", ReferenceToken.of("minimumStock"))),
+                            "database.content.stock < database.content.minimumStock", List.of("person")),
+                    Arguments.of(compare(function("MULTIPLY", attribute("price"), attribute("quantity")), constant(1000)),
+                            " * ", List.of("person", 1000L)),
+                    Arguments.of(compare(function("CONCAT", attribute("firstName"), value(" ")), constant("Ota ")),
+                            "concat(", List.of("person", " ", "Ota ")),
+                    Arguments.of(compare(function("LIKE", attribute("code"), value("ABC!_%"), value("!")), constant(true)),
+                            "regex_like(", List.of("person", "(?s)\\x{41}\\x{42}\\x{43}\\x{5f}.*")));
+        }
+
+        @ParameterizedTest
+        @MethodSource("scalar")
+        @DisplayName("SELECT prepares the native SQL with captured bound values")
+        void shouldSelect(CriteriaCondition condition, String fragment, List<Object> variables) {
+            manager.select(select(condition, false)).toList();
+
+            assertSoftly(soft -> {
+                soft.assertThat(preparedStatement()).contains(fragment);
+                soft.assertThat(bound()).containsExactlyElementsOf(variables);
+            });
+        }
+
+        @ParameterizedTest
+        @MethodSource("scalar")
+        void shouldCountAndDelete(CriteriaCondition condition, String fragment, List<Object> variables) {
+            manager.count(select(condition, true));
+
+            assertSoftly(soft -> {
+                soft.assertThat(preparedStatement()).startsWith("select count(*)").contains(fragment);
+                soft.assertThat(bound()).containsExactlyElementsOf(variables);
+            });
+        }
+
+        static Stream<Arguments> calculated() {
+            var where = CriteriaCondition.eq(Element.of("_id", "1"));
+            return Stream.of(
+                    Arguments.of(List.of(Element.of("stock", ReferenceToken.of("stock"))), where),
+                    Arguments.of(List.of(Element.of("name", NativeFunction.of("UPPER", attribute("name")))), where),
+                    Arguments.of(List.of(Element.of("age", 1), Element.of("stock", ReferenceToken.of("other"))), where));
+        }
+
+        @ParameterizedTest
+        @MethodSource("calculated")
+        @DisplayName("Calculated assignments are rejected before any client interaction")
+        void shouldRejectCalculatedUpdate(List<Element> sets, CriteriaCondition where) {
+            assertThatThrownBy(() -> manager.update(new DefaultUpdateQuery("person", sets, where)))
+                    .isInstanceOf(UnsupportedOperationException.class);
+            verifyNoInteractions(handle);
+        }
+
+        @Test
+        @DisplayName("A scalar operation that is rejected never reaches the client")
+        void shouldRejectBeforeRequest() {
+            var condition = compare(function("DIVIDE", attribute("a"), value(0)), constant(1));
+
+            assertThatThrownBy(() -> manager.select(select(condition, false)))
                     .isInstanceOf(UnsupportedOperationException.class);
             verifyNoInteractions(handle);
         }
