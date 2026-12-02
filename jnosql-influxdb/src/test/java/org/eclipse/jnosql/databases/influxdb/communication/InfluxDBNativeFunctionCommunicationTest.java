@@ -16,6 +16,7 @@ package org.eclipse.jnosql.databases.influxdb.communication;
 
 import com.influxdb.v3.client.InfluxDBClient;
 import org.eclipse.jnosql.communication.Condition;
+import org.eclipse.jnosql.communication.ReferenceToken;
 import org.eclipse.jnosql.communication.Value;
 import org.eclipse.jnosql.communication.function.FunctionArgument;
 import org.eclipse.jnosql.communication.function.NativeFunction;
@@ -33,6 +34,7 @@ import org.junit.jupiter.params.provider.Arguments;
 import org.junit.jupiter.params.provider.MethodSource;
 import org.mockito.ArgumentCaptor;
 
+import java.time.Instant;
 import java.util.List;
 import java.util.Map;
 import java.util.stream.Stream;
@@ -173,6 +175,89 @@ class InfluxDBNativeFunctionCommunicationTest {
                         List.of()))).isInstanceOf(UnsupportedOperationException.class);
                 soft.assertThatThrownBy(() -> manager.update(NativeFunctionQueries.update("temperature",
                         List.of(Element.of("value", 1)), condition))).isInstanceOf(UnsupportedOperationException.class);
+            });
+            verifyNoInteractions(client);
+        }
+    }
+
+    static Stream<Arguments> unsupportedScalar() {
+        return Stream.of(
+                Arguments.of("integer division", eq(fn("DIVIDE", attr("a"), new FunctionArgument.ValueArgument(
+                        Value.of(2))), constant(1))),
+                Arguments.of("temporal identifier reference",
+                        CriteriaCondition.lt(Element.of("_id", ReferenceToken.of("other")))),
+                Arguments.of("LIKE ESCAPE that must be false", CriteriaCondition.of(fn("LIKE", attr("a"),
+                        new FunctionArgument.ValueArgument(Value.of("x")),
+                        new FunctionArgument.ValueArgument(Value.of("!"))), Condition.EQUALS, constant(false))));
+    }
+
+    @Nested
+    @DisplayName("Given scalar operations")
+    class ScalarOperations {
+
+        @Test
+        @DisplayName("An attribute comparison and a calculation reach the client with the temporal restriction")
+        void shouldSendCalculationWithTemporalRestriction() {
+            var instant = Instant.parse("2026-01-01T00:00:00Z");
+            var condition = CriteriaCondition.and(CriteriaCondition.gte(Element.of("_id", instant)),
+                    CriteriaCondition.lt(Element.of("stock", ReferenceToken.of("minimumStock"))),
+                    CriteriaCondition.of(fn("MULTIPLY", attr("price"), attr("quantity")), Condition.GREATER_THAN,
+                            constant(1000)));
+
+            manager.select(select(condition, false)).toList();
+
+            var statement = ArgumentCaptor.forClass(String.class);
+            @SuppressWarnings("unchecked")
+            ArgumentCaptor<Map<String, Object>> parameters = ArgumentCaptor.forClass(Map.class);
+            verify(client).queryRows(statement.capture(), parameters.capture());
+            assertSoftly(soft -> {
+                soft.assertThat(statement.getValue()).isEqualTo("SELECT * FROM \"temperature\" WHERE ((\"time\" >= $p0 "
+                        + "AND (\"stock\" < \"minimumStock\")) AND ((\"price\" * \"quantity\") > CAST($p1 AS BIGINT)))");
+                soft.assertThat(parameters.getValue()).containsExactly(Map.entry("p0", instant.toString()),
+                        Map.entry("p1", 1000L));
+            });
+        }
+
+        @Test
+        @DisplayName("COUNT sends the attribute comparison")
+        void shouldSendCount() {
+            var count = manager.count(select(CriteriaCondition.lt(Element.of("stock",
+                    ReferenceToken.of("minimumStock"))), true));
+
+            var statement = ArgumentCaptor.forClass(String.class);
+            verify(client).queryRows(statement.capture(), anyMap());
+            assertSoftly(soft -> {
+                soft.assertThat(count).isEqualTo(7L);
+                soft.assertThat(statement.getValue()).isEqualTo("SELECT COUNT(*) AS \"jnosql_count\" FROM "
+                        + "\"temperature\" WHERE (\"stock\" < \"minimumStock\")");
+            });
+        }
+
+        @ParameterizedTest(name = "{0}")
+        @MethodSource("org.eclipse.jnosql.databases.influxdb.communication.InfluxDBNativeFunctionCommunicationTest#unsupportedScalar")
+        void shouldRejectWithoutQuery(String name, CriteriaCondition condition) {
+            assertSoftly(soft -> {
+                soft.assertThatThrownBy(() -> manager.select(select(condition, false)).toList())
+                        .isInstanceOf(UnsupportedOperationException.class);
+                soft.assertThatThrownBy(() -> manager.count(select(condition, true)))
+                        .isInstanceOf(UnsupportedOperationException.class);
+            });
+            verifyNoInteractions(client);
+        }
+
+        @Test
+        @DisplayName("Calculated and ordinary updates are rejected before any client call")
+        void shouldRejectUpdates() {
+            var calculated = Element.of("value", NativeFunction.of("SUBTRACT", attr("value"),
+                    new FunctionArgument.ValueArgument(Value.of(1))));
+            var where = CriteriaCondition.eq(Element.of("location", "Lisbon"));
+
+            assertSoftly(soft -> {
+                soft.assertThatThrownBy(() -> manager.update(new DefaultUpdateQuery("temperature",
+                        List.of(calculated), where))).isInstanceOf(UnsupportedOperationException.class);
+                soft.assertThatThrownBy(() -> manager.update(new DefaultUpdateQuery("temperature",
+                        List.of(Element.of("value", 1), calculated), where)))
+                        .isInstanceOf(UnsupportedOperationException.class);
             });
             verifyNoInteractions(client);
         }
