@@ -102,7 +102,7 @@ enum Neo4JQueryBuilder {
         }
 
         var assignments = assignments(elements, parameters);
-        cypher.append(" SET ").append(String.join(", ", assignments));
+        cypher.append(" SET ").append(String.join(", ", assignments)).append(" RETURN e");
         return cypher.toString();
     }
 
