@@ -24,6 +24,7 @@ import org.apache.hadoop.hbase.client.Table;
 import org.apache.hadoop.hbase.util.Bytes;
 import org.eclipse.jnosql.communication.Condition;
 import org.eclipse.jnosql.communication.TypeReference;
+import org.eclipse.jnosql.communication.driver.ReferenceTokens;
 import org.eclipse.jnosql.communication.Value;
 import org.eclipse.jnosql.communication.ValueWriter;
 import org.eclipse.jnosql.communication.ValueWriterDecorator;
@@ -268,7 +269,7 @@ public class HBaseColumnManager implements DatabaseManager {
 
     /**
      * HBase gets are keyed by row key and cannot apply scalar functions without custom filters or client-side scans,
-     * so any native function predicate is rejected before the table is used.
+     * so any native function predicate or attribute reference is rejected before the table is used.
      */
     private void requireNoNativeFunction(CriteriaCondition condition) {
         if (condition.isNative()) {
@@ -280,6 +281,9 @@ public class HBaseColumnManager implements DatabaseManager {
             }).forEach(this::requireNoNativeFunction);
         } else if (Condition.NOT.equals(type)) {
             requireNoNativeFunction(condition.element().get(CriteriaCondition.class));
+        } else if (ReferenceTokens.contains(condition.element().value())) {
+            throw new UnsupportedOperationException("Attribute references in predicates are not supported in the "
+                    + "HBase driver: a row key lookup cannot compare two columns");
         }
     }
 
