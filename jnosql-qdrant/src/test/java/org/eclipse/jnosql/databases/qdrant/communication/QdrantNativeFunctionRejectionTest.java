@@ -16,7 +16,7 @@ package org.eclipse.jnosql.databases.qdrant.communication;
 
 import org.eclipse.jnosql.mapping.vector.VectorSelectQuery;
 import org.eclipse.jnosql.mapping.vector.DenseVector;
-import org.eclipse.jnosql.communication.semistructured.DefaultUpdateQuery;
+import org.eclipse.jnosql.communication.semistructured.NativeFunctionQueries;
 import org.eclipse.jnosql.communication.ReferenceToken;
 import io.qdrant.client.QdrantClient;
 import org.eclipse.jnosql.communication.Condition;
@@ -26,7 +26,6 @@ import org.eclipse.jnosql.communication.function.NativeFunction;
 import org.eclipse.jnosql.communication.semistructured.CriteriaCondition;
 import org.eclipse.jnosql.communication.semistructured.CriteriaOperand;
 import org.eclipse.jnosql.communication.semistructured.Element;
-import org.eclipse.jnosql.communication.semistructured.NativeFunctionQueries;
 import org.eclipse.jnosql.communication.semistructured.DefaultSelectQuery;
 import org.eclipse.jnosql.communication.semistructured.SelectQuery;
 import java.util.List;
@@ -207,7 +206,7 @@ class QdrantNativeFunctionRejectionTest {
                 soft.assertThatThrownBy(() -> manager.search(search)).isInstanceOf(UnsupportedOperationException.class);
                 soft.assertThatThrownBy(() -> manager.select(select)).isInstanceOf(UnsupportedOperationException.class);
                 soft.assertThatThrownBy(() -> manager.count(count)).isInstanceOf(UnsupportedOperationException.class);
-                soft.assertThatThrownBy(() -> manager.delete(new DefaultDeleteQuery("books", condition, List.of())))
+                soft.assertThatThrownBy(() -> manager.delete(NativeFunctionQueries.delete("books", condition, List.of())))
                         .isInstanceOf(UnsupportedOperationException.class);
             });
             verifyNoInteractions(client);
@@ -217,7 +216,7 @@ class QdrantNativeFunctionRejectionTest {
         @MethodSource("org.eclipse.jnosql.databases.qdrant.communication.QdrantNativeFunctionRejectionTest#assignments")
         @DisplayName("A calculated assignment is rejected before any client request")
         void shouldRejectAssignments(String name, List<Element> sets) {
-            var query = new DefaultUpdateQuery("books", sets, CriteriaCondition.eq(Element.of("id", 1)));
+            var query = NativeFunctionQueries.update("books", sets, CriteriaCondition.eq(Element.of("id", 1)));
 
             assertSoftly(soft -> soft.assertThatThrownBy(() -> manager.update(query))
                     .isInstanceOf(UnsupportedOperationException.class));
