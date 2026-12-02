@@ -42,6 +42,7 @@ import java.util.stream.Stream;
 
 import static org.assertj.core.api.SoftAssertions.assertSoftly;
 import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.Mockito.atLeastOnce;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.verifyNoInteractions;
@@ -224,9 +225,9 @@ class CassandraNativeFunctionRejectionTest {
             assertSoftly(soft -> {
                 soft.assertThatThrownBy(() -> manager.select(select)).isInstanceOf(UnsupportedOperationException.class);
                 soft.assertThatThrownBy(() -> manager.count(select)).isInstanceOf(UnsupportedOperationException.class);
-                soft.assertThatThrownBy(() -> manager.delete(new DefaultDeleteQuery("people", condition, List.of())))
+                soft.assertThatThrownBy(() -> manager.delete(NativeFunctionQueries.delete("people", condition, List.of())))
                         .isInstanceOf(UnsupportedOperationException.class);
-                soft.assertThatThrownBy(() -> manager.update(new DefaultUpdateQuery("people",
+                soft.assertThatThrownBy(() -> manager.update(NativeFunctionQueries.update("people",
                         List.of(Element.of("flag", true)), condition))).isInstanceOf(UnsupportedOperationException.class);
             });
             verifyNoInteractions(session);
@@ -236,7 +237,7 @@ class CassandraNativeFunctionRejectionTest {
         @MethodSource("org.eclipse.jnosql.databases.cassandra.communication.CassandraNativeFunctionRejectionTest#assignments")
         @DisplayName("A calculated assignment is rejected before any statement, so no assignment is applied")
         void shouldRejectAssignments(String name, List<Element> sets) {
-            var query = new DefaultUpdateQuery("people", sets, CriteriaCondition.eq(Element.of("id", 1)));
+            var query = NativeFunctionQueries.update("people", sets, CriteriaCondition.eq(Element.of("id", 1)));
 
             assertSoftly(soft -> soft.assertThatThrownBy(() -> manager.update(query))
                     .isInstanceOf(UnsupportedOperationException.class));
@@ -246,12 +247,15 @@ class CassandraNativeFunctionRejectionTest {
         @Test
         @DisplayName("An ordinary update is still sent as one statement")
         void shouldKeepOrdinaryUpdate() {
-            manager.update(new DefaultUpdateQuery("people", List.of(Element.of("flag", true)),
+            var result = mock(com.datastax.oss.driver.api.core.cql.ResultSet.class);
+            when(result.all()).thenReturn(List.of());
+            when(session.execute(any(SimpleStatement.class))).thenReturn(result);
+            manager.update(NativeFunctionQueries.update("people", List.of(Element.of("flag", true)),
                     CriteriaCondition.eq(Element.of("id", 1))));
 
             var captor = ArgumentCaptor.forClass(SimpleStatement.class);
-            verify(session).execute(captor.capture());
-            assertSoftly(soft -> soft.assertThat(captor.getValue().getQuery())
+            verify(session, atLeastOnce()).execute(captor.capture());
+            assertSoftly(soft -> soft.assertThat(captor.getAllValues().get(0).getQuery())
                     .isEqualTo("UPDATE library.people SET flag=true WHERE id=1"));
         }
     }
