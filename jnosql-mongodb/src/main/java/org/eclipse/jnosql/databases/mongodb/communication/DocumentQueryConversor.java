@@ -32,7 +32,7 @@ final class DocumentQueryConversor {
     }
 
     public static Bson convert(CriteriaCondition condition) {
-        if (condition.isNative()) {
+        if (condition.isNative() || NativeFunctionFilter.isReference(condition)) {
             return NativeFunctionFilter.convert(condition);
         }
         Element document = condition.element();
