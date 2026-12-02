@@ -59,7 +59,7 @@ final class QuestDBQueryConverter {
         if (query.set().isEmpty()) {
             throw new IllegalArgumentException("QuestDB update requires at least one column");
         }
-        requireSafeAssignments(query.sets());
+        requireSafeAssignments(query.set());
         List<Object> parameters = new ArrayList<>();
         String assignments = query.set().stream()
                 .map(element -> assignment(element, parameters))
