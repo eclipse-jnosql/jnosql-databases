@@ -66,7 +66,7 @@ final class IoTDBQueryConverter {
     }
 
     private static String condition(CriteriaCondition condition, boolean temporalOnly) {
-        if (condition.isNative()) {
+        if (condition.isNative() || IoTDBNativeFunction.isReference(condition)) {
             return IoTDBNativeFunction.convert(condition, IoTDBEntityConverter::identifier,
                     value -> literal("", value));
         }
@@ -90,9 +90,9 @@ final class IoTDBQueryConverter {
     }
 
     private static String deleteCondition(CriteriaCondition condition) {
-        if (condition.isNative()) {
+        if (condition.isNative() || IoTDBNativeFunction.isReference(condition)) {
             throw new UnsupportedOperationException(
-                    "IoTDB delete supports only temporal comparisons, not native functions");
+                    "IoTDB delete supports only temporal comparisons, not native functions or attribute references");
         }
         Element element = condition.element();
         if (condition.condition() == org.eclipse.jnosql.communication.Condition.AND) {
