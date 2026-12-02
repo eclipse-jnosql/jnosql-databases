@@ -228,11 +228,14 @@ final class ArangoNativeFunction {
     }
 
     private Expression expression(CriteriaOperand operand) {
-        return switch (operand) {
-            case CriteriaOperand.Attribute attribute -> new Expression(attribute(attribute.name()), false);
-            case CriteriaOperand.Constant constant -> constantExpression(constant);
-            case CriteriaOperand.Function function -> value(function);
-        };
+        if (operand instanceof CriteriaOperand.Attribute attribute) {
+            return new Expression(attribute(attribute.name()), false);
+        }
+        if (operand instanceof CriteriaOperand.Constant constant) {
+            return constantExpression(constant);
+        }
+        var function = (CriteriaOperand.Function) operand;
+        return value(function);
     }
 
     private Expression value(CriteriaOperand.Function operand) {
@@ -341,12 +344,16 @@ final class ArangoNativeFunction {
     }
 
     private static Object value(FunctionArgument argument) {
-        return switch (argument) {
-            case FunctionArgument.Literal literal -> literal.value();
-            case FunctionArgument.ValueArgument value -> value.value().get();
-            case FunctionArgument.EvaluableArgument nested -> nested.function().get();
-            default -> null;
-        };
+        if (argument instanceof FunctionArgument.Literal literal) {
+            return literal.value();
+        }
+        if (argument instanceof FunctionArgument.ValueArgument value) {
+            return value.value().get();
+        }
+        if (argument instanceof FunctionArgument.EvaluableArgument nested) {
+            return nested.function().get();
+        }
+        return null;
     }
 
     private Expression likeEscape(NativeFunction function) {
@@ -423,12 +430,9 @@ final class ArangoNativeFunction {
     }
 
     private Expression argument(FunctionSignature function, int index, ArgumentType type, FunctionArgument argument) {
-        return switch (argument) {
-            case FunctionArgument.AttributePath path -> {
-                if (type == ArgumentType.INTEGER) {
-                    throw unsupportedLength(function);
-                }
-                yield new Expression(attribute(path.path()), false);
+        if (argument instanceof FunctionArgument.AttributePath path) {
+            if (type == ArgumentType.INTEGER) {
+                throw unsupportedLength(function);
             }
             return new Expression(attribute(path.path()), false);
         }
