@@ -18,6 +18,7 @@ package org.eclipse.jnosql.databases.solr.communication;
 
 import org.apache.solr.client.solrj.util.ClientUtils;
 import org.eclipse.jnosql.communication.TypeReference;
+import org.eclipse.jnosql.communication.driver.ReferenceTokens;
 import org.eclipse.jnosql.communication.ValueUtil;
 import org.eclipse.jnosql.communication.semistructured.CriteriaCondition;
 import org.eclipse.jnosql.communication.semistructured.DeleteQuery;
@@ -57,6 +58,10 @@ final class DocumentQueryConverter {
                     "The Solr driver does not support native functions in a predicate: function queries are "
                     + "scoring and projection expressions that need frange or script-like local params, and Solr "
                     + "has no string functions for filtering");
+        }
+        if (ReferenceTokens.contains(condition.element().value())) {
+            throw new UnsupportedOperationException("Attribute references in predicates are not supported in the Solr driver: "
+                    + "a field query matches a stored value, and frange or script-like local params are not used");
         }
         Element document = condition.element();
         Object value = ValueUtil.convert(document.value());
