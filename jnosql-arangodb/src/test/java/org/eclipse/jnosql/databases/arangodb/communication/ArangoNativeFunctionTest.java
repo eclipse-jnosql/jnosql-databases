@@ -627,7 +627,7 @@ class ArangoNativeFunctionTest {
         @Test
         @DisplayName("An ordinary assignment keeps the classic update")
         void shouldKeepOrdinaryUpdate() {
-            var result = QueryAQLConverter.update(new DefaultUpdateQuery("person",
+            var result = QueryAQLConverter.update(NativeFunctionQueries.update("person",
                     List.of(Element.of("name", "Ota")), CriteriaCondition.eq(Element.of("id", 1))));
 
             assertThat(result.query()).contains("UPDATE p WITH { name: @name } IN person");
@@ -636,7 +636,7 @@ class ArangoNativeFunctionTest {
         @Test
         @DisplayName("Calculated assignments are expressions evaluated against the stored document")
         void shouldTranslateCalculatedUpdate() {
-            var result = QueryAQLConverter.update(new DefaultUpdateQuery("person", List.of(
+            var result = QueryAQLConverter.update(NativeFunctionQueries.update("person", List.of(
                     Element.of("stock", NativeFunction.of("SUBTRACT", attribute("stock"), value(1))),
                     Element.of("name", NativeFunction.of("UPPER", attribute("name"))),
                     Element.of("copy", ReferenceToken.of("stock")),
@@ -689,7 +689,7 @@ class ArangoNativeFunctionTest {
         @MethodSource("rejectedAssignments")
         @DisplayName("Invalid assignments are rejected before any AQL is produced")
         void shouldRejectAssignments(List<Element> sets) {
-            assertThatThrownBy(() -> QueryAQLConverter.update(new DefaultUpdateQuery("person", sets,
+            assertThatThrownBy(() -> QueryAQLConverter.update(NativeFunctionQueries.update("person", sets,
                     CriteriaCondition.eq(Element.of("id", 1))))).isInstanceOf(UnsupportedOperationException.class);
         }
 
