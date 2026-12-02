@@ -14,7 +14,7 @@
  */
 package org.eclipse.jnosql.databases.elasticsearch.communication;
 
-import org.eclipse.jnosql.communication.semistructured.DefaultUpdateQuery;
+import org.eclipse.jnosql.communication.semistructured.NativeFunctionQueries;
 import org.eclipse.jnosql.communication.ReferenceToken;
 import org.eclipse.jnosql.communication.Condition;
 import org.eclipse.jnosql.communication.Value;
@@ -22,7 +22,6 @@ import org.eclipse.jnosql.communication.function.FunctionArgument;
 import org.eclipse.jnosql.communication.function.NativeFunction;
 import org.eclipse.jnosql.communication.semistructured.CriteriaCondition;
 import org.eclipse.jnosql.communication.semistructured.CriteriaOperand;
-import org.eclipse.jnosql.communication.semistructured.NativeFunctionQueries;
 import org.eclipse.jnosql.communication.semistructured.DefaultSelectQuery;
 import org.eclipse.jnosql.communication.semistructured.Element;
 import org.junit.jupiter.api.BeforeEach;
@@ -180,8 +179,8 @@ class ElasticsearchNativeFunctionRejectionTest {
         @DisplayName("An attribute comparison is rejected before any request")
         void shouldRejectReferences(String name, CriteriaCondition condition) {
             var select = new DefaultSelectQuery(0, 0, "person", List.of(), List.of(), condition, false);
-            var delete = new DefaultDeleteQuery("person", condition, List.of());
-            var update = new DefaultUpdateQuery("person", List.of(Element.of("flag", true)), condition);
+            var delete = NativeFunctionQueries.delete("person", condition, List.of());
+            var update = NativeFunctionQueries.update("person", List.of(Element.of("flag", true)), condition);
 
             assertSoftly(soft -> {
                 soft.assertThatThrownBy(() -> manager.select(select)).isInstanceOf(UnsupportedOperationException.class);
@@ -195,7 +194,7 @@ class ElasticsearchNativeFunctionRejectionTest {
         @MethodSource("org.eclipse.jnosql.databases.elasticsearch.communication.ElasticsearchNativeFunctionRejectionTest#assignments")
         @DisplayName("A calculated assignment is rejected before any request")
         void shouldRejectAssignments(String name, List<Element> sets) {
-            var query = new DefaultUpdateQuery("person", sets, CriteriaCondition.eq(Element.of("id", 1)));
+            var query = NativeFunctionQueries.update("person", sets, CriteriaCondition.eq(Element.of("id", 1)));
 
             assertSoftly(soft -> soft.assertThatThrownBy(() -> manager.update(query))
                     .isInstanceOf(UnsupportedOperationException.class));
