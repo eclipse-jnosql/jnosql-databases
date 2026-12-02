@@ -744,19 +744,25 @@ class OracleNativeFunctionTest {
         }
 
         static Stream<Arguments> arithmetic() {
-            var price = attribute("price");
-            var quantity = attribute("quantity");
             return Stream.of(
-                    Arguments.of("ADD", "(" + guardNumber("price") + " + " + guardNumber("quantity") + ")"),
-                    Arguments.of("SUBTRACT", "(" + guardNumber("price") + " - " + guardNumber("quantity") + ")"),
-                    Arguments.of("MULTIPLY", "(" + guardNumber("price") + " * " + guardNumber("quantity") + ")"),
-                    Arguments.of("DIVIDE", "(" + guardNumber("price") + " / " + guardNumber("quantity") + ")"));
+                    Arguments.of("ADD", guarded("(" + path("price") + " + " + path("quantity") + ")", "price", "quantity")),
+                    Arguments.of("SUBTRACT",
+                            guarded("(" + path("price") + " - " + path("quantity") + ")", "price", "quantity")),
+                    Arguments.of("MULTIPLY",
+                            guarded("(" + path("price") + " * " + path("quantity") + ")", "price", "quantity")),
+                    Arguments.of("DIVIDE",
+                            guarded("(" + path("price") + " / " + path("quantity") + ")", "price", "quantity")));
         }
 
-        private static String guardNumber(String field) {
-            var path = "entities.content." + field;
-            return "CASE WHEN " + path + " IS OF TYPE (ONLY INTEGER, ONLY LONG, ONLY FLOAT, ONLY DOUBLE, ONLY NUMBER) THEN "
-                    + path + " ELSE null END";
+        private static String path(String field) {
+            return "entities.content." + field;
+        }
+
+        private static String guarded(String expression, String... fields) {
+            var guards = Stream.of(fields).map(field -> path(field)
+                    + " IS OF TYPE (ONLY INTEGER, ONLY LONG, ONLY FLOAT, ONLY DOUBLE, ONLY NUMBER)")
+                    .collect(java.util.stream.Collectors.joining(" AND "));
+            return "CASE WHEN " + guards + " THEN " + expression + " END";
         }
 
         @ParameterizedTest(name = "{0}")
@@ -806,7 +812,8 @@ class OracleNativeFunctionTest {
 
             var text = sql(condition);
 
-            assertThat(text).startsWith("(abs((" + guardNumber("income") + " - " + guardNumber("expenses") + ")) > ?");
+            assertThat(text).startsWith("(abs(" + guarded("(" + path("income") + " - " + path("expenses") + ")",
+                    "income", "expenses") + ") > ?");
         }
 
         @Test
@@ -831,8 +838,8 @@ class OracleNativeFunctionTest {
             var positive = sql(compare(function("POSITIVE", attribute("price")), Condition.LESSER_THAN, constant(0)));
 
             assertSoftly(soft -> {
-                soft.assertThat(negate).startsWith("((-" + guardNumber("price") + ")");
-                soft.assertThat(positive).startsWith("((" + guardNumber("price") + " * 1)");
+                soft.assertThat(negate).startsWith("(" + guarded("(-" + path("price") + ")", "price"));
+                soft.assertThat(positive).startsWith("(" + guarded("(" + path("price") + " * 1)", "price"));
             });
         }
 
@@ -862,7 +869,7 @@ class OracleNativeFunctionTest {
 
             assertSoftly(soft -> {
                 soft.assertThat(text).contains("regex_like(");
-                soft.assertThat(values(params)).containsExactly("(?s)\\x{41}\\x{42}\\x{43}\\x{5f}.*");
+                soft.assertThat(values(params)).containsExactly("ABC_.*");
             });
         }
 
