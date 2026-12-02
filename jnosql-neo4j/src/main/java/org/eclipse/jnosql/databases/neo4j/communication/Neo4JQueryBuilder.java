@@ -20,6 +20,7 @@ package org.eclipse.jnosql.databases.neo4j.communication;
 import org.eclipse.jnosql.communication.CommunicationException;
 import org.eclipse.jnosql.communication.Condition;
 import org.eclipse.jnosql.communication.TypeReference;
+import org.eclipse.jnosql.communication.driver.ReferenceTokens;
 import org.eclipse.jnosql.communication.semistructured.CriteriaCondition;
 import org.eclipse.jnosql.communication.semistructured.DeleteQuery;
 import org.eclipse.jnosql.communication.semistructured.Element;
@@ -100,19 +101,55 @@ enum Neo4JQueryBuilder {
             throw new CommunicationException("At least one element is required to update");
         }
 
-        cypher.append(" SET ");
-        cypher.append(elements.stream()
-                .map(element -> {
-                    String field = translateField(element.name());
-                    String paramName = nextParameter(element.name().replace(".", "_"), parameters);
-                    parameters.put(paramName, element.get());
-                    return field + " = $" + paramName;
-                })
-                .collect(Collectors.joining(", ")));
-
-        cypher.append(" RETURN e");
-
+        var assignments = assignments(elements, parameters);
+        cypher.append(" SET ").append(String.join(", ", assignments));
         return cypher.toString();
+    }
+
+    // every assignment is rendered before the statement exists, so a rejection never reaches the database
+    private List<String> assignments(List<Element> elements, Map<String, Object> parameters) {
+        var targets = new java.util.HashSet<String>();
+        for (Element element : elements) {
+            if (!targets.add(translateField(element.name()))) {
+                throw new UnsupportedOperationException("The Neo4j driver does not support assigning the attribute "
+                        + element.name() + " more than once in an update");
+            }
+        }
+        var rendered = new java.util.ArrayList<String>();
+        for (Element element : elements) {
+            String field = translateField(element.name());
+            var calculated = ReferenceTokens.calculated(element.value());
+            if (calculated.isPresent()) {
+                rendered.add(field + " = " + calculatedExpression(field, calculated.get(), targets, parameters));
+            } else if (ReferenceTokens.contains(element.value())) {
+                throw new UnsupportedOperationException("The Neo4j driver does not support an attribute reference "
+                        + "inside a collection assignment");
+            } else {
+                String paramName = nextParameter(element.name().replace(".", "_"), parameters);
+                parameters.put(paramName, element.get());
+                rendered.add(field + " = $" + paramName);
+            }
+        }
+        return rendered;
+    }
+
+    // a SET item that reads an attribute assigned by another item has no portable order of evaluation
+    private String calculatedExpression(String field, Object calculated, java.util.Set<String> targets,
+                                        Map<String, Object> parameters) {
+        return Neo4JNativeFunction.assignment(calculated, name -> {
+            var property = translateField(name);
+            if (!property.equals(field) && targets.contains(property)) {
+                throw new UnsupportedOperationException("The Neo4j driver does not support an assignment that reads "
+                        + name + " while another assignment of the same update writes it");
+            }
+            return property;
+        }, value -> bind("nf", value, parameters));
+    }
+
+    private String bind(String preferred, Object value, Map<String, Object> parameters) {
+        String name = nextParameter(preferred, parameters);
+        parameters.put(name, value);
+        return "$" + name;
     }
 
     private StringBuilder buildCypher(String entityName,
@@ -128,12 +165,9 @@ enum Neo4JQueryBuilder {
     }
 
     private void createWhereClause(StringBuilder cypher, CriteriaCondition condition, Map<String, Object> parameters) {
-        if (condition.isNative()) {
-            cypher.append(Neo4JNativeFunction.convert(condition, this::translateField, value -> {
-                String name = nextParameter("nf", parameters);
-                parameters.put(name, value);
-                return "$" + name;
-            }));
+        if (condition.isNative() || Neo4JNativeFunction.isReference(condition)) {
+            cypher.append(Neo4JNativeFunction.convert(condition, this::translateField,
+                    value -> bind("nf", value, parameters)));
             return;
         }
         Element element = condition.element();
