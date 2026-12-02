@@ -34,7 +34,7 @@ final class TraversalExecutor {
     }
 
     static GraphTraversal<Vertex, Vertex> getPredicate(CriteriaCondition condition) {
-        if (condition.isNative()) {
+        if (condition.isNative() || TinkerpopNativeFunction.isReference(condition)) {
             return TinkerpopNativeFunction.convert(condition);
         }
         Condition operator = condition.condition();
