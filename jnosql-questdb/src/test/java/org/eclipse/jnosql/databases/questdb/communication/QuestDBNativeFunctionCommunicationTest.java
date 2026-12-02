@@ -258,7 +258,7 @@ class QuestDBNativeFunctionCommunicationTest {
         void shouldSendCalculatedUpdate() {
             var sets = List.of(Element.of("value", NativeFunction.of("SUBTRACT", attr("value"), number(1))));
 
-            manager.update(new DefaultUpdateQuery("sensor_reading", sets,
+            manager.update(NativeFunctionQueries.update("sensor_reading", sets,
                     CriteriaCondition.eq(Element.of("location", "Lisbon"))));
 
             var binds = capturedBinds(0);
@@ -273,7 +273,7 @@ class QuestDBNativeFunctionCommunicationTest {
         @Test
         @DisplayName("An ordinary update is unchanged")
         void shouldSendOrdinaryUpdate() {
-            manager.update(new DefaultUpdateQuery("sensor_reading", List.of(Element.of("label", "x")),
+            manager.update(NativeFunctionQueries.update("sensor_reading", List.of(Element.of("label", "x")),
                     CriteriaCondition.eq(Element.of("location", "Lisbon"))));
 
             var binds = capturedBinds(0);
@@ -289,7 +289,7 @@ class QuestDBNativeFunctionCommunicationTest {
         @MethodSource("org.eclipse.jnosql.databases.questdb.communication.QuestDBNativeFunctionCommunicationTest#rejectedScalar")
         void shouldRejectUpdateBeforeAnyRequest(String name, List<Element> sets, CriteriaCondition condition) {
             assertSoftly(soft -> soft.assertThatThrownBy(() -> manager.update(
-                    new DefaultUpdateQuery("sensor_reading", sets, condition)))
+                    NativeFunctionQueries.update("sensor_reading", sets, condition)))
                     .isInstanceOf(UnsupportedOperationException.class));
             verifyNoInteractions(questDB);
         }
