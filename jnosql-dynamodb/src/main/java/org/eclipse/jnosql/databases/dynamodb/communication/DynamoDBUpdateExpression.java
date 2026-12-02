@@ -148,12 +148,14 @@ record DynamoDBUpdateExpression(String expression, Map<String, String> names, Ma
                 }
                 return target + " = " + value(storable);
             }
-            return switch (calculated.get()) {
-                case ReferenceToken reference -> target + " = " + read(reference.value(), element.name());
-                case NativeFunction function -> target + " = " + arithmetic(function, element.name());
-                default -> throw new UnsupportedOperationException("DynamoDB update does not support the assignment "
+            if (calculated.get() instanceof ReferenceToken reference) {
+                return target + " = " + read(reference.value(), element.name());
+            }
+            if (calculated.get() instanceof NativeFunction function) {
+                return target + " = " + arithmetic(function, element.name());
+            }
+            throw new UnsupportedOperationException("DynamoDB update does not support the assignment "
                         + "of " + calculated.get().getClass().getName());
-            };
         }
 
         private String arithmetic(NativeFunction function, String target) {
@@ -169,15 +171,23 @@ record DynamoDBUpdateExpression(String expression, Map<String, String> names, Ma
         }
 
         private String operand(FunctionArgument argument, String target) {
-            return switch (argument) {
-                case FunctionArgument.AttributePath path -> read(path.path(), target);
-                case FunctionArgument.Literal literal -> number(literal.value());
-                case FunctionArgument.ValueArgument value -> number(value.value().get());
-                case FunctionArgument.EvaluableArgument evaluable -> number(evaluable.function().get());
-                case FunctionArgument.NativeArgument nested -> throw new UnsupportedOperationException(
+            if (argument instanceof FunctionArgument.AttributePath path) {
+                return read(path.path(), target);
+            }
+            if (argument instanceof FunctionArgument.Literal literal) {
+                return number(literal.value());
+            }
+            if (argument instanceof FunctionArgument.ValueArgument value) {
+                return number(value.value().get());
+            }
+            if (argument instanceof FunctionArgument.EvaluableArgument evaluable) {
+                return number(evaluable.function().get());
+            }
+            if (argument instanceof FunctionArgument.NativeArgument nested) {
+                throw new UnsupportedOperationException(
                         "DynamoDB update expressions do not support a nested calculation: " + nested.function().name());
-                default -> throw new IllegalStateException("Unbound parameter in " + argument);
-            };
+            }
+            throw new IllegalStateException("Unbound parameter in " + argument);
         }
 
         // the attributes of the item are read before the update, so an attribute written by another assignment is
