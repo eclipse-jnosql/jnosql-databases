@@ -224,21 +224,22 @@ final class TinkerpopNativeFunction {
     }
 
     private Operand operand(CriteriaOperand operand) {
-        return switch (operand) {
-            case CriteriaOperand.Attribute attribute -> new Operand.Attribute(attribute.name());
-            case CriteriaOperand.Function function -> function(function.function());
-            case CriteriaOperand.Constant constant -> {
-                var calculated = ReferenceTokens.calculated(constant.value());
-                if (calculated.isPresent() && calculated.get() instanceof ReferenceToken reference) {
-                    yield new Operand.Attribute(reference.value());
-                }
-                if (ReferenceTokens.contains(constant.value())) {
-                    throw new UnsupportedOperationException("The " + DATABASE + " driver does not support an "
-                            + "attribute reference inside a collection");
-                }
-                yield new Operand.Constant(ValueUtil.convert(constant.value()));
-            }
-        };
+        if (operand instanceof CriteriaOperand.Attribute attribute) {
+            return new Operand.Attribute(attribute.name());
+        }
+        if (operand instanceof CriteriaOperand.Function function) {
+            return function(function.function());
+        }
+        var constant = (CriteriaOperand.Constant) operand;
+        var calculated = ReferenceTokens.calculated(constant.value());
+        if (calculated.isPresent() && calculated.get() instanceof ReferenceToken reference) {
+            return new Operand.Attribute(reference.value());
+        }
+        if (ReferenceTokens.contains(constant.value())) {
+            throw new UnsupportedOperationException("The " + DATABASE + " driver does not support an "
+                    + "attribute reference inside a collection");
+        }
+        return new Operand.Constant(ValueUtil.convert(constant.value()));
     }
 
     private Operand function(NativeFunction function) {
@@ -261,49 +262,55 @@ final class TinkerpopNativeFunction {
     }
 
     private Operand argument(FunctionArgument argument, String function, int index, ArgumentType type) {
-        return switch (argument) {
-            case FunctionArgument.AttributePath path -> new Operand.Attribute(path.path());
-            case FunctionArgument.NativeArgument nested -> function(nested.function());
-            case FunctionArgument.NamedParameter parameter -> throw new IllegalStateException(
-                    "Unbound parameter :" + parameter.name() + " in " + function);
-            case FunctionArgument.PositionalParameter parameter -> throw new IllegalStateException(
-                    "Unbound parameter ?" + parameter.position() + " in " + function);
-            default -> {
-                var value = value(argument);
-                if (value == null) {
-                    throw new UnsupportedOperationException("The " + DATABASE + " driver does not support a null "
-                            + "argument in native " + function);
-                }
-                if (!type.accepts(value)) {
-                    throw new IllegalArgumentException("Invalid argument type for " + function + " at position "
-                            + (index + 1) + ": expected " + type + " but found " + value.getClass().getName());
-                }
-                yield new Operand.Constant(value);
-            }
-        };
+        if (argument instanceof FunctionArgument.AttributePath path) {
+            return new Operand.Attribute(path.path());
+        }
+        if (argument instanceof FunctionArgument.NativeArgument nested) {
+            return function(nested.function());
+        }
+        if (argument instanceof FunctionArgument.NamedParameter parameter) {
+            throw new IllegalStateException("Unbound parameter :" + parameter.name() + " in " + function);
+        }
+        if (argument instanceof FunctionArgument.PositionalParameter parameter) {
+            throw new IllegalStateException("Unbound parameter ?" + parameter.position() + " in " + function);
+        }
+        var value = value(argument);
+        if (value == null) {
+            throw new UnsupportedOperationException("The " + DATABASE + " driver does not support a null "
+                    + "argument in native " + function);
+        }
+        if (!type.accepts(value)) {
+            throw new IllegalArgumentException("Invalid argument type for " + function + " at position "
+                    + (index + 1) + ": expected " + type + " but found " + value.getClass().getName());
+        }
+        return new Operand.Constant(value);
     }
 
     private static Object value(FunctionArgument argument) {
-        return switch (argument) {
-            case FunctionArgument.Literal literal -> literal.value();
-            case FunctionArgument.ValueArgument value -> value.value().get();
-            case FunctionArgument.EvaluableArgument nested -> nested.function().get();
-            default -> throw new UnsupportedOperationException("The " + DATABASE + " driver only supports a value "
+        if (argument instanceof FunctionArgument.Literal literal) {
+            return literal.value();
+        }
+        if (argument instanceof FunctionArgument.ValueArgument value) {
+            return value.value().get();
+        }
+        if (argument instanceof FunctionArgument.EvaluableArgument nested) {
+            return nested.function().get();
+        }
+        throw new UnsupportedOperationException("The " + DATABASE + " driver only supports a value "
                     + "as the pattern and the escape of LIKE ESCAPE");
-        };
     }
 
     // the current traverser is the vertex before the call and the value of the operand after it
     private GraphTraversal<Object, Object> append(GraphTraversal<Object, Object> traversal, Operand operand,
                                                   boolean string) {
-        return switch (operand) {
-            case Operand.Attribute attribute -> {
-                var values = cast(traversal.values(attribute.name()));
-                yield string ? values.is(P.typeOf(GType.STRING)) : values;
-            }
-            case Operand.Constant constant -> cast(traversal.constant(constant.value()));
-            case Operand.Concat concat -> concat(traversal, concat);
-        };
+        if (operand instanceof Operand.Attribute attribute) {
+            var values = cast(traversal.values(attribute.name()));
+            return string ? values.is(P.typeOf(GType.STRING)) : values;
+        }
+        if (operand instanceof Operand.Constant constant) {
+            return cast(traversal.constant(constant.value()));
+        }
+        return concat(traversal, (Operand.Concat) operand);
     }
 
     @SuppressWarnings("unchecked")
