@@ -44,7 +44,7 @@ record N1QLSelectQueryBuilder(SelectQuery query, String database, String scope,
                 .append(quoteIdentifier(query.name()));
 
         query.condition().ifPresent(c -> {
-            if (!shouldCount && !c.isNative() && isIdLookup(c)) {
+            if (!shouldCount && !c.isNative() && !N1QLNativeFunction.isReference(c) && isIdLookup(c)) {
                 List<String> lookupIds = idsOf(c);
                 if (!lookupIds.isEmpty()) {
                     ids.addAll(lookupIds);
@@ -104,7 +104,7 @@ record N1QLSelectQueryBuilder(SelectQuery query, String database, String scope,
     }
 
     private void condition(CriteriaCondition condition, StringBuilder n1ql, JsonObject params) {
-        if (condition.isNative()) {
+        if (condition.isNative() || N1QLNativeFunction.isReference(condition)) {
             n1ql.append(N1QLNativeFunction.convert(condition, null, params));
             return;
         }
