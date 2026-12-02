@@ -195,10 +195,10 @@ final class OracleNativeFunction {
     }
 
     private static boolean reference(CriteriaOperand operand) {
-        return switch (operand) {
-            case CriteriaOperand.Constant constant -> ReferenceTokens.calculated(constant.value()).isPresent();
-            default -> false;
-        };
+        if (operand instanceof CriteriaOperand.Constant constant) {
+            return ReferenceTokens.calculated(constant.value()).isPresent();
+        }
+        return false;
     }
 
     private Sql like(CriteriaOperand left, CriteriaOperand right) {
@@ -243,11 +243,14 @@ final class OracleNativeFunction {
     }
 
     private Sql expression(CriteriaOperand operand) {
-        return switch (operand) {
-            case CriteriaOperand.Attribute attribute -> Sql.of(attribute(attribute.name()), false);
-            case CriteriaOperand.Constant constant -> constantExpression(constant);
-            case CriteriaOperand.Function function -> value(function);
-        };
+        if (operand instanceof CriteriaOperand.Attribute attribute) {
+            return Sql.of(attribute(attribute.name()), false);
+        }
+        if (operand instanceof CriteriaOperand.Constant constant) {
+            return constantExpression(constant);
+        }
+        var function = (CriteriaOperand.Function) operand;
+        return value(function);
     }
 
     private Sql value(CriteriaOperand.Function operand) {
@@ -382,12 +385,16 @@ final class OracleNativeFunction {
     }
 
     private static Object value(FunctionArgument argument) {
-        return switch (argument) {
-            case FunctionArgument.Literal literal -> literal.value();
-            case FunctionArgument.ValueArgument value -> value.value().get();
-            case FunctionArgument.EvaluableArgument nested -> nested.function().get();
-            default -> null;
-        };
+        if (argument instanceof FunctionArgument.Literal literal) {
+            return literal.value();
+        }
+        if (argument instanceof FunctionArgument.ValueArgument value) {
+            return value.value().get();
+        }
+        if (argument instanceof FunctionArgument.EvaluableArgument nested) {
+            return nested.function().get();
+        }
+        return null;
     }
 
     // substring returns null for an empty string or a start at the end, so those cases are explicit.
@@ -426,23 +433,20 @@ final class OracleNativeFunction {
     }
 
     private Sql argument(FunctionSignature function, int index, ArgumentType type, FunctionArgument argument) {
-        return switch (argument) {
-            case FunctionArgument.AttributePath path -> {
-                if (type == ArgumentType.INTEGER) {
-                    throw unsupportedLength(function);
-                }
-                var stored = Sql.of(attribute(path.path()), false);
-                yield type == ArgumentType.NUMERIC && function instanceof ScalarOperation ? numericGuard(stored) : stored;
+        if (argument instanceof FunctionArgument.AttributePath path) {
+            if (type == ArgumentType.INTEGER) {
+                throw unsupportedLength(function);
             }
-            case FunctionArgument.NativeArgument nested -> {
-                if (type == ArgumentType.INTEGER
-                        && !"LENGTH".equals(nested.function().name().toUpperCase(Locale.ROOT))) {
-                    throw unsupportedLength(function);
-                }
-                yield function instanceof ScalarOperation operation && operation != ScalarOperation.CONCAT
-                        ? translate(nested.function()) : function(nested.function());
+            var stored = Sql.of(attribute(path.path()), false);
+            return type == ArgumentType.NUMERIC && function instanceof ScalarOperation ? numericGuard(stored) : stored;
+        }
+        if (argument instanceof FunctionArgument.NativeArgument nested) {
+            if (type == ArgumentType.INTEGER
+                    && !"LENGTH".equals(nested.function().name().toUpperCase(Locale.ROOT))) {
+                throw unsupportedLength(function);
             }
-            return function(nested.function());
+            return function instanceof ScalarOperation operation && operation != ScalarOperation.CONCAT
+                    ? translate(nested.function()) : function(nested.function());
         }
         if (argument instanceof FunctionArgument.Literal literal) {
             return constant(function, index, type, literal.value());
@@ -451,18 +455,13 @@ final class OracleNativeFunction {
             return constant(function, index, type, value.value().get());
         }
         if (argument instanceof FunctionArgument.EvaluableArgument nested) {
-            return constant(function, index, type,
-                    nested.function().get());
+            return constant(function, index, type, nested.function().get());
         }
         if (argument instanceof FunctionArgument.NamedParameter parameter) {
-            throw new IllegalStateException(
-                    "Unbound parameter :" + parameter.name() + " in " + function.name());
+            throw new IllegalStateException("Unbound parameter :" + parameter.name() + " in " + function.name());
         }
-        if (argument instanceof FunctionArgument.PositionalParameter parameter) {
-            throw new IllegalStateException(
-                    "Unbound parameter ?" + parameter.position() + " in " + function.name());
-        }
-        throw new IllegalStateException("Unexpected " + argument);
+        var parameter = (FunctionArgument.PositionalParameter) argument;
+        throw new IllegalStateException("Unbound parameter ?" + parameter.position() + " in " + function.name());
     }
 
     private static UnsupportedOperationException unsupportedLength(FunctionSignature function) {
