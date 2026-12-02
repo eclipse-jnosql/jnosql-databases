@@ -234,7 +234,7 @@ class QuestDBNativeFunctionCommunicationTest {
             manager.select(select(CriteriaCondition.lt(Element.of("stock", ReferenceToken.of("minimumStock"))), false));
 
             assertSoftly(soft -> soft.assertThat(capturedSql(0)).isEqualTo(
-                    "SELECT * FROM \"sensor_reading\" WHERE (\"stock\" < \"minimumStock\")"));
+                    "SELECT * FROM \"sensor_reading\" WHERE (\"stock\" < \"minimumStock\" AND \"stock\" IS NOT NULL AND \"minimumStock\" IS NOT NULL)"));
         }
 
         @Test
