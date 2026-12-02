@@ -23,9 +23,8 @@ import org.eclipse.jnosql.communication.semistructured.CommunicationEntity;
 import org.eclipse.jnosql.communication.semistructured.CriteriaCondition;
 import org.eclipse.jnosql.communication.semistructured.CriteriaOperand;
 import org.eclipse.jnosql.communication.semistructured.DatabaseManager;
-import org.eclipse.jnosql.communication.semistructured.DefaultDeleteQuery;
+import org.eclipse.jnosql.communication.semistructured.NativeFunctionQueries;
 import org.eclipse.jnosql.communication.semistructured.DefaultSelectQuery;
-import org.eclipse.jnosql.communication.semistructured.DefaultUpdateQuery;
 import org.eclipse.jnosql.communication.semistructured.Element;
 import org.junit.jupiter.api.BeforeAll;
 import org.junit.jupiter.api.BeforeEach;
@@ -67,7 +66,7 @@ class ScalarOperationCommunicationIntegrationTest {
 
     @BeforeEach
     void insertDataset() {
-        manager.delete(new DefaultDeleteQuery(PRODUCTS, null, List.of()));
+        manager.delete(NativeFunctionQueries.delete(PRODUCTS, null, List.of()));
         product(1, "Otavio", "Santana", "ABC_1", 10, 120, 5, 10, 1000, 850);
         product(2, "Ana", "Silva", "ABCD1", 10, 100, 10, 10, 500, 450);
         product(3, "", "Ota", "ABC%1", 20, 60, 15, 10, 100, 300);
@@ -283,7 +282,7 @@ class ScalarOperationCommunicationIntegrationTest {
             var condition = compare(function("MULTIPLY", attribute("price"), attribute("quantity")),
                     Condition.GREATER_THAN, constant(1000));
 
-            manager.delete(new DefaultDeleteQuery(PRODUCTS, condition, List.of()));
+            manager.delete(NativeFunctionQueries.delete(PRODUCTS, condition, List.of()));
 
             assertThat(products(null)).isEqualTo(ids(2, 4, 5));
         }
@@ -291,7 +290,7 @@ class ScalarOperationCommunicationIntegrationTest {
         @Test
         @DisplayName("DELETE with an attribute comparison removes only matching records")
         void shouldDeleteByAttributeComparison() {
-            manager.delete(new DefaultDeleteQuery(PRODUCTS,
+            manager.delete(NativeFunctionQueries.delete(PRODUCTS,
                     CriteriaCondition.gt(Element.of("stock", ReferenceToken.of("minimumStock"))), List.of()));
 
             assertThat(products(null)).isEqualTo(ids(1, 2, 4, 5));
@@ -311,7 +310,7 @@ class ScalarOperationCommunicationIntegrationTest {
             var set = Element.of("stock", ReferenceToken.of("minimumStock"));
             var where = CriteriaCondition.eq(Element.of(ID, 1));
 
-            assertThatThrownBy(() -> manager.update(new DefaultUpdateQuery(PRODUCTS, List.of(set), where)))
+            assertThatThrownBy(() -> manager.update(NativeFunctionQueries.update(PRODUCTS, List.of(set), where)))
                     .isInstanceOf(UnsupportedOperationException.class);
             assertThat(products(CriteriaCondition.eq(Element.of("stock", 5)))).isEqualTo(ids(1));
         }
@@ -322,7 +321,7 @@ class ScalarOperationCommunicationIntegrationTest {
             var condition = compare(function("ADD", attribute("price"), attribute("quantity")),
                     Condition.GREATER_THAN, constant(1));
 
-            assertThatThrownBy(() -> manager.delete(new DefaultDeleteQuery(PRODUCTS, condition, List.of())))
+            assertThatThrownBy(() -> manager.delete(NativeFunctionQueries.delete(PRODUCTS, condition, List.of())))
                     .isInstanceOf(UnsupportedOperationException.class);
             assertThat(products(null)).isEqualTo(ids(1, 2, 3, 4, 5));
         }
