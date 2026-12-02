@@ -235,10 +235,10 @@ class IoTDBNativeFunctionCommunicationTest {
             var reference = CriteriaCondition.lt(Element.of("stock", ReferenceToken.of("minimumStock")));
 
             assertSoftly(soft -> {
-                soft.assertThatThrownBy(() -> manager.update(new DefaultUpdateQuery("sensor_reading",
+                soft.assertThatThrownBy(() -> manager.update(NativeFunctionQueries.update("sensor_reading",
                         List.of(calculated), CriteriaCondition.eq(Element.of("location", "Lisbon")))))
                         .isInstanceOf(UnsupportedOperationException.class);
-                soft.assertThatThrownBy(() -> manager.delete(new DefaultDeleteQuery("sensor_reading", reference,
+                soft.assertThatThrownBy(() -> manager.delete(NativeFunctionQueries.delete("sensor_reading", reference,
                         List.of()))).isInstanceOf(UnsupportedOperationException.class);
             });
             verifyNoInteractions(pool, session);
