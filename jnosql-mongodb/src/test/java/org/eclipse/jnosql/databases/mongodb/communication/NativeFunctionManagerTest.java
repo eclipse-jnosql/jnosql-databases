@@ -254,7 +254,7 @@ class NativeFunctionManagerTest {
         void shouldReachClient(CriteriaCondition condition, String expected) {
             manager.select(select(condition)).toList();
             manager.count(select(condition));
-            manager.delete(new DefaultDeleteQuery("accounts", condition, List.of()));
+            manager.delete(NativeFunctionQueries.delete("accounts", condition, List.of()));
 
             assertSoftly(soft -> {
                 soft.assertThat(captured("find")).contains("$expr").contains(expected);
@@ -270,7 +270,7 @@ class NativeFunctionManagerTest {
                     Element.of("stock", NativeFunction.of("SUBTRACT", attribute("stock"), FunctionArgument.literal(1))),
                     Element.of("name", "Ota"));
 
-            manager.update(new DefaultUpdateQuery("accounts", sets, CriteriaCondition.eq(Element.of("_id", 1))));
+            manager.update(NativeFunctionQueries.update("accounts", sets, CriteriaCondition.eq(Element.of("_id", 1))));
 
             var filter = ArgumentCaptor.forClass(Bson.class);
             var pipeline = ArgumentCaptor.forClass(List.class);
@@ -288,7 +288,7 @@ soft.assertThat(stage).startsWith("{\"$set\": {\"stock\": {\"$let\"");
         @Test
         @DisplayName("An ordinary update keeps the classic update document")
         void shouldKeepOrdinaryUpdate() {
-            manager.update(new DefaultUpdateQuery("accounts", List.of(Element.of("name", "Ota")),
+            manager.update(NativeFunctionQueries.update("accounts", List.of(Element.of("name", "Ota")),
                     CriteriaCondition.eq(Element.of("_id", 1))));
 
             var update = ArgumentCaptor.forClass(Bson.class);
@@ -314,7 +314,7 @@ soft.assertThat(stage).startsWith("{\"$set\": {\"stock\": {\"$let\"");
         @MethodSource("rejectedUpdates")
         @DisplayName("An invalid assignment or predicate is rejected before any client interaction")
         void shouldRejectBeforeClient(List<Element> sets, CriteriaCondition where) {
-            assertThatThrownBy(() -> manager.update(new DefaultUpdateQuery("accounts", sets, where)))
+            assertThatThrownBy(() -> manager.update(NativeFunctionQueries.update("accounts", sets, where)))
                     .isInstanceOfAny(UnsupportedOperationException.class, IllegalArgumentException.class);
             verifyNoInteractions(collection);
         }
@@ -338,9 +338,9 @@ soft.assertThat(stage).startsWith("{\"$set\": {\"stock\": {\"$let\"");
                         .isInstanceOf(UnsupportedOperationException.class);
                 soft.assertThatThrownBy(() -> manager.count(select(condition)))
                         .isInstanceOf(UnsupportedOperationException.class);
-                soft.assertThatThrownBy(() -> manager.delete(new DefaultDeleteQuery("accounts", condition,
+                soft.assertThatThrownBy(() -> manager.delete(NativeFunctionQueries.delete("accounts", condition,
                         List.of()))).isInstanceOf(UnsupportedOperationException.class);
-                soft.assertThatThrownBy(() -> manager.update(new DefaultUpdateQuery("accounts",
+                soft.assertThatThrownBy(() -> manager.update(NativeFunctionQueries.update("accounts",
                         List.of(Element.of("flag", true)), condition)))
                         .isInstanceOf(UnsupportedOperationException.class);
             });
