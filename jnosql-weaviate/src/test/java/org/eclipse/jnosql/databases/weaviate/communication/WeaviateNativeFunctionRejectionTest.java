@@ -17,9 +17,8 @@ package org.eclipse.jnosql.databases.weaviate.communication;
 import org.eclipse.jnosql.mapping.vector.VectorSelectQuery;
 import org.eclipse.jnosql.mapping.vector.DenseVector;
 import java.util.List;
-import org.eclipse.jnosql.communication.semistructured.DefaultDeleteQuery;
+import org.eclipse.jnosql.communication.semistructured.NativeFunctionQueries;
 import org.eclipse.jnosql.communication.semistructured.DefaultSelectQuery;
-import org.eclipse.jnosql.communication.semistructured.DefaultUpdateQuery;
 import org.eclipse.jnosql.communication.ReferenceToken;
 import org.eclipse.jnosql.communication.Condition;
 import org.eclipse.jnosql.communication.Value;
@@ -184,7 +183,7 @@ class WeaviateNativeFunctionRejectionTest {
         @MethodSource("org.eclipse.jnosql.databases.weaviate.communication.WeaviateNativeFunctionRejectionTest#assignments")
         @DisplayName("A calculated assignment is rejected before any client request")
         void shouldRejectAssignments(String name, List<Element> sets) {
-            var query = new DefaultUpdateQuery("books", sets, CriteriaCondition.eq(Element.of("id", 1)));
+            var query = NativeFunctionQueries.update("books", sets, CriteriaCondition.eq(Element.of("id", 1)));
 
             assertSoftly(soft -> soft.assertThatThrownBy(() -> manager.update(query))
                     .isInstanceOf(UnsupportedOperationException.class));
