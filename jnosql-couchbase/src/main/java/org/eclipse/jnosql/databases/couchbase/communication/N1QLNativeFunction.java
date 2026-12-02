@@ -113,10 +113,14 @@ final class N1QLNativeFunction {
             return List.of(reference.value());
         }
         if (content instanceof NativeFunction function) {
-            return function.arguments().stream().flatMap(argument -> switch (argument) {
-                case FunctionArgument.AttributePath path -> java.util.stream.Stream.of(path.path());
-                case FunctionArgument.NativeArgument nested -> referencedAttributes(nested.function()).stream();
-                default -> java.util.stream.Stream.<String>empty();
+            return function.arguments().stream().flatMap(argument -> {
+                if (argument instanceof FunctionArgument.AttributePath path) {
+                    return java.util.stream.Stream.of(path.path());
+                }
+                if (argument instanceof FunctionArgument.NativeArgument nested) {
+                    return referencedAttributes(nested.function()).stream();
+                }
+                return java.util.stream.Stream.<String>empty();
             }).toList();
         }
         return List.of();
@@ -205,11 +209,14 @@ final class N1QLNativeFunction {
     }
 
     private String expression(CriteriaOperand operand) {
-        return switch (operand) {
-            case CriteriaOperand.Attribute attribute -> attribute(attribute.name());
-            case CriteriaOperand.Constant constant -> constantExpression(constant);
-            case CriteriaOperand.Function function -> value(function);
-        };
+        if (operand instanceof CriteriaOperand.Attribute attribute) {
+            return attribute(attribute.name());
+        }
+        if (operand instanceof CriteriaOperand.Constant constant) {
+            return constantExpression(constant);
+        }
+        var function = (CriteriaOperand.Function) operand;
+        return value(function);
     }
 
     private String value(CriteriaOperand.Function operand) {
@@ -240,12 +247,14 @@ final class N1QLNativeFunction {
      * @throws UnsupportedOperationException when the content cannot be translated
      */
     String calculated(Object content) {
-        return switch (content) {
-            case ReferenceToken reference -> attribute(reference.value());
-            case NativeFunction function -> function(function, 0);
-            default -> throw new UnsupportedOperationException("The " + DATABASE
+        if (content instanceof ReferenceToken reference) {
+            return attribute(reference.value());
+        }
+        if (content instanceof NativeFunction function) {
+            return function(function, 0);
+        }
+        throw new UnsupportedOperationException("The " + DATABASE
                     + " driver cannot translate the assignment " + content);
-        };
     }
 
     /**
@@ -340,12 +349,16 @@ final class N1QLNativeFunction {
     }
 
     private static Object value(FunctionArgument argument) {
-        return switch (argument) {
-            case FunctionArgument.Literal literal -> literal.value();
-            case FunctionArgument.ValueArgument value -> value.value().get();
-            case FunctionArgument.EvaluableArgument nested -> nested.function().get();
-            default -> null;
-        };
+        if (argument instanceof FunctionArgument.Literal literal) {
+            return literal.value();
+        }
+        if (argument instanceof FunctionArgument.ValueArgument value) {
+            return value.value().get();
+        }
+        if (argument instanceof FunctionArgument.EvaluableArgument nested) {
+            return nested.function().get();
+        }
+        return null;
     }
 
     // SQL++ divides integers as doubles and returns null for a zero divisor, unlike the shared contract
