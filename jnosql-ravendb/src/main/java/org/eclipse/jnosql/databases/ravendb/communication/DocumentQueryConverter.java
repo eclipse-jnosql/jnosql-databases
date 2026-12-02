@@ -21,6 +21,7 @@ import net.ravendb.client.documents.session.IDocumentQuery;
 import net.ravendb.client.documents.session.IDocumentSession;
 import org.eclipse.jnosql.communication.Condition;
 import org.eclipse.jnosql.communication.TypeReference;
+import org.eclipse.jnosql.communication.driver.ReferenceTokens;
 import org.eclipse.jnosql.communication.ValueUtil;
 import org.eclipse.jnosql.communication.semistructured.CriteriaCondition;
 import org.eclipse.jnosql.communication.semistructured.Element;
@@ -44,10 +45,18 @@ class DocumentQueryConverter {
      * need a session, which lets the manager reject the query before any request reaches the server.
      *
      * @param condition the condition of the query
-     * @throws UnsupportedOperationException when any predicate of the tree has a native function operand
+     * @throws UnsupportedOperationException when any predicate of the tree has a native function operand or compares
+     *                                       an attribute with another attribute
      */
     static void requireNoNativeFunction(Optional<CriteriaCondition> condition) {
         condition.ifPresent(DocumentQueryConverter::requireNoNativeFunction);
+    }
+
+    private static boolean isComparison(CriteriaCondition condition) {
+        return switch (condition.condition()) {
+            case AND, OR, NOT, IGNORE_CASE -> false;
+            default -> true;
+        };
     }
 
     private static void requireNoNativeFunction(CriteriaCondition condition) {
@@ -55,6 +64,11 @@ class DocumentQueryConverter {
             throw new UnsupportedOperationException("The RavenDB driver does not support native functions in a "
                     + "predicate: RQL has no scalar function for filtering that does not require an index, a "
                     + "script or a scan, and the driver does not evaluate functions on the client");
+        }
+        if (isComparison(condition) && ReferenceTokens.contains(condition.element().value())) {
+            throw new UnsupportedOperationException("The RavenDB driver does not support an attribute-to-attribute "
+                    + "comparison: it needs an RQL filter clause or an index, and a reference must never be sent as "
+                    + "a literal value");
         }
         switch (condition.condition()) {
             case AND, OR -> condition.element().value().get(new TypeReference<List<CriteriaCondition>>() {
