@@ -52,8 +52,9 @@ enum OracleNoSqlLikeConverter {
     }
 
     /**
-     * SQL LIKE with an escape character -> pattern bound to Oracle NoSQL regex_like. Every literal is written as a
-     * code point, and the {@code (?s)} flag lets the wildcards match line terminators as SQL LIKE does.
+     * SQL LIKE with an escape character -> pattern bound to Oracle NoSQL regex_like. The regular expression syntax
+     * of Oracle NoSQL has no flags and no character classes, so the literals are escaped one by one and the wildcards
+     * do not match line terminators.
      *
      * @param pattern the LIKE pattern
      * @param escape  the escape character
@@ -62,15 +63,25 @@ enum OracleNoSqlLikeConverter {
      */
     String convert(String pattern, String escape) {
         LikeEscape.requireEscape(escape);
-        var out = new StringBuilder("(?s)");
+        var out = new StringBuilder();
         for (var token : LikeEscape.tokenize(pattern, escape)) {
             out.append(switch (token.kind()) {
                 case ONE -> ".";
                 case MANY -> ".*";
-                case LITERAL -> "\\x{" + Integer.toHexString(token.codePoint()) + "}";
+                case LITERAL -> literal(token.codePoint());
             });
         }
         return out.toString();
+    }
+
+    private String literal(int codePoint) {
+        var text = new StringBuilder();
+        if (codePoint < Character.MIN_SUPPLEMENTARY_CODE_POINT) {
+            appendEscaped(text, (char) codePoint);
+        } else {
+            text.appendCodePoint(codePoint);
+        }
+        return text.toString();
     }
 
     /** Contains: equivalent to SQL LIKE %term% */
