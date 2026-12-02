@@ -14,6 +14,8 @@
  */
 package org.eclipse.jnosql.databases.weaviate.communication;
 
+import org.eclipse.jnosql.communication.driver.ReferenceTokens;
+import org.eclipse.jnosql.communication.semistructured.UpdateQuery;
 import io.weaviate.client6.v1.api.WeaviateClient;
 import io.weaviate.client6.v1.api.collections.CollectionHandle;
 import io.weaviate.client6.v1.api.collections.Vectors;
@@ -484,5 +486,15 @@ final class WeaviateVectorManager implements VectorManager {
         } catch (IOException exception) {
             throw new UncheckedIOException(exception);
         }
+    }
+
+    @Override
+    public void update(UpdateQuery query) {
+        java.util.Objects.requireNonNull(query, "query is required");
+        if (query.sets().stream().anyMatch(set -> ReferenceTokens.contains(set.value()))) {
+            throw new UnsupportedOperationException("Attribute references in assignments are not supported in the "
+                    + "Weaviate driver: an assignment cannot store an expression");
+        }
+        VectorManager.super.update(query);
     }
 }
