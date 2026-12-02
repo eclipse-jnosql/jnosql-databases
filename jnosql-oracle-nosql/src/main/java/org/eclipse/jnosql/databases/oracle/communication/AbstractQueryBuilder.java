@@ -48,7 +48,7 @@ abstract class AbstractQueryBuilder implements Supplier<OracleQuery> {
 
     protected void condition(CriteriaCondition condition, StringBuilder query, List<FieldValue> params,
                              List<String> ids, boolean forCount, boolean allowIdFastPath) {
-        if (condition.isNative()) {
+        if (condition.isNative() || OracleNativeFunction.isReference(condition)) {
             query.append(OracleNativeFunction.convert(condition, table, params));
             return;
         }
@@ -130,7 +130,7 @@ abstract class AbstractQueryBuilder implements Supplier<OracleQuery> {
     }
 
     private void predicateIgnoreCase(StringBuilder query, List<FieldValue> params, CriteriaCondition condition) {
-        if (condition.isNative()) {
+        if (condition.isNative() || OracleNativeFunction.isReference(condition)) {
             throw new UnsupportedOperationException("The Oracle NoSQL driver does not support a native function "
                     + "in an ignore case predicate");
         }
@@ -154,7 +154,7 @@ abstract class AbstractQueryBuilder implements Supplier<OracleQuery> {
      * surrounding conditions.
      */
     protected boolean isIdLookup(CriteriaCondition condition) {
-        if (condition.isNative()) {
+        if (condition.isNative() || OracleNativeFunction.isReference(condition)) {
             return false;
         }
         var document = condition.element();
