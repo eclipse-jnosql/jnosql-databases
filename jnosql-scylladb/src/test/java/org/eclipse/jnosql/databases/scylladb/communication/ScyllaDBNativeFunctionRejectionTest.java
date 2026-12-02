@@ -18,6 +18,7 @@ import com.datastax.oss.driver.api.core.CqlSession;
 import com.datastax.oss.driver.api.core.cql.ResultSet;
 import com.datastax.oss.driver.api.core.cql.SimpleStatement;
 import org.eclipse.jnosql.communication.Condition;
+import org.eclipse.jnosql.communication.ReferenceToken;
 import org.eclipse.jnosql.communication.Value;
 import org.eclipse.jnosql.communication.function.FunctionArgument;
 import org.eclipse.jnosql.communication.function.NativeFunction;
@@ -166,6 +167,92 @@ class ScyllaDBNativeFunctionRejectionTest {
             verify(session).execute(captor.capture());
             assertSoftly(soft -> soft.assertThat(captor.getValue().getQuery())
                     .isEqualTo("SELECT * FROM library.people WHERE name='OTAVIO'"));
+        }
+    }
+
+    private static Element calculated(String column, String name, FunctionArgument... arguments) {
+        return Element.of(column, NativeFunction.of(name, arguments));
+    }
+
+    private static FunctionArgument attribute(String name) {
+        return new FunctionArgument.AttributePath(name);
+    }
+
+    private static FunctionArgument number(Object value) {
+        return new FunctionArgument.ValueArgument(Value.of(value));
+    }
+
+    static Stream<Arguments> references() {
+        var plain = CriteriaCondition.eq(Element.of("age", 1));
+        var reference = CriteriaCondition.lt(Element.of("stock", ReferenceToken.of("minimumStock")));
+        return Stream.of(
+                Arguments.of("EQUALS", CriteriaCondition.eq(Element.of("stock", ReferenceToken.of("minimumStock")))),
+                Arguments.of("LESSER_THAN", reference),
+                Arguments.of("GREATER_EQUALS_THAN",
+                        CriteriaCondition.gte(Element.of("stock", ReferenceToken.of("minimumStock")))),
+                Arguments.of("AND group", CriteriaCondition.and(plain, reference)),
+                Arguments.of("OR group", CriteriaCondition.or(reference, plain)),
+                Arguments.of("NOT", reference.negate()));
+    }
+
+    static Stream<Arguments> assignments() {
+        return Stream.of(
+                Arguments.of("counter style increment", List.of(calculated("stock", "ADD", attribute("stock"), number(1)))),
+                Arguments.of("subtraction", List.of(calculated("stock", "SUBTRACT", attribute("stock"), number(1)))),
+                Arguments.of("multiplication", List.of(calculated("price", "MULTIPLY", attribute("price"), number(2)))),
+                Arguments.of("existing function", List.of(calculated("name", "UPPER", attribute("name")))),
+                Arguments.of("concatenation", List.of(calculated("name", "CONCAT", attribute("name"), number("x")))),
+                Arguments.of("attribute reference", List.of(Element.of("a", ReferenceToken.of("b")))),
+                Arguments.of("reference inside a collection",
+                        List.of(Element.of("tags", List.of(ReferenceToken.of("b"))))),
+                Arguments.of("ordinary assignment before a calculated one", List.of(Element.of("flag", true),
+                        calculated("stock", "ADD", attribute("stock"), number(1)))),
+                Arguments.of("calculated assignment before an ordinary one", List.of(
+                        calculated("stock", "ADD", attribute("stock"), number(1)), Element.of("flag", true))));
+    }
+
+    @Nested
+    @DisplayName("Given scalar operations")
+    class ScalarOperations {
+
+        @ParameterizedTest(name = "{0}")
+        @MethodSource("org.eclipse.jnosql.databases.scylladb.communication.ScyllaDBNativeFunctionRejectionTest#references")
+        @DisplayName("An attribute comparison has no CQL equivalent and issues no statement")
+        void shouldRejectReferences(String name, CriteriaCondition condition) {
+            var select = new DefaultSelectQuery(0, 0, "people", List.of(), List.of(), condition, false);
+
+            assertSoftly(soft -> {
+                soft.assertThatThrownBy(() -> manager.select(select)).isInstanceOf(UnsupportedOperationException.class);
+                soft.assertThatThrownBy(() -> manager.count(select)).isInstanceOf(UnsupportedOperationException.class);
+                soft.assertThatThrownBy(() -> manager.delete(new DefaultDeleteQuery("people", condition, List.of())))
+                        .isInstanceOf(UnsupportedOperationException.class);
+                soft.assertThatThrownBy(() -> manager.update(new DefaultUpdateQuery("people",
+                        List.of(Element.of("flag", true)), condition))).isInstanceOf(UnsupportedOperationException.class);
+            });
+            verifyNoInteractions(session);
+        }
+
+        @ParameterizedTest(name = "{0}")
+        @MethodSource("org.eclipse.jnosql.databases.scylladb.communication.ScyllaDBNativeFunctionRejectionTest#assignments")
+        @DisplayName("A calculated assignment is rejected before any statement, so no assignment is applied")
+        void shouldRejectAssignments(String name, List<Element> sets) {
+            var query = new DefaultUpdateQuery("people", sets, CriteriaCondition.eq(Element.of("id", 1)));
+
+            assertSoftly(soft -> soft.assertThatThrownBy(() -> manager.update(query))
+                    .isInstanceOf(UnsupportedOperationException.class));
+            verifyNoInteractions(session);
+        }
+
+        @Test
+        @DisplayName("An ordinary update is still sent as one statement")
+        void shouldKeepOrdinaryUpdate() {
+            manager.update(new DefaultUpdateQuery("people", List.of(Element.of("flag", true)),
+                    CriteriaCondition.eq(Element.of("id", 1))));
+
+            var captor = ArgumentCaptor.forClass(SimpleStatement.class);
+            verify(session).execute(captor.capture());
+            assertSoftly(soft -> soft.assertThat(captor.getValue().getQuery())
+                    .isEqualTo("UPDATE library.people SET flag=true WHERE id=1"));
         }
     }
 }
