@@ -175,7 +175,19 @@ final class QuestDBNativeFunction {
 
     private String comparison(String operator, CriteriaOperand left, CriteriaOperand right) {
         boolean typed = calculated(left) || calculated(right);
-        return expression(left, typed) + operator + expression(right, typed);
+        var leftExpression = expression(left, typed);
+        var rightExpression = expression(right, typed);
+        if (left instanceof CriteriaOperand.Attribute && reference(right)) {
+            // QuestDB stores a missing number as a sentinel that compares equal to itself
+            return leftExpression + operator + rightExpression + " AND " + leftExpression + " IS NOT NULL AND "
+                    + rightExpression + " IS NOT NULL";
+        }
+        return leftExpression + operator + rightExpression;
+    }
+
+    private static boolean reference(CriteriaOperand operand) {
+        return operand instanceof CriteriaOperand.Constant constant
+                && ReferenceTokens.calculated(constant.value()).isPresent();
     }
 
     private String in(CriteriaOperand left, CriteriaOperand right) {
