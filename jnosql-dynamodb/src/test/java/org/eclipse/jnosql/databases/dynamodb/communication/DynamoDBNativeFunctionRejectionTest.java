@@ -236,6 +236,12 @@ class DynamoDBNativeFunctionRejectionTest {
                         Element.of("a", 1), calculated("b", "ADD", attribute("a"), number(1)))),
                 Arguments.of("reference inside a collection", List.of(calculated("stock", "ADD", attribute("stock"),
                         number(1)), Element.of("tags", List.of(ReferenceToken.of("b"))))),
+                Arguments.of("nested reference inside a collection", List.of(calculated("stock", "ADD",
+                        attribute("stock"), number(1)), Element.of("tags", List.of(List.of(ReferenceToken.of("b")))))),
+                Arguments.of("nested attribute path", List.of(calculated("stock", "ADD",
+                        attribute("inventory.stock"), number(1)))),
+                Arguments.of("nested reference path", List.of(Element.of("stock",
+                        ReferenceToken.of("inventory.stock")))),
                 Arguments.of("non finite number", List.of(calculated("stock", "ADD", attribute("stock"),
                         number(Double.NaN)))));
     }
