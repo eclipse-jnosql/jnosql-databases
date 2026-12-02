@@ -118,12 +118,12 @@ class DefaultCouchDBDocumentManager implements CouchDBDocumentManager {
     }
 
     @Override
-    public void update(UpdateQuery query) {
+    public Iterable<org.eclipse.jnosql.communication.semistructured.CommunicationEntity> update(UpdateQuery query) {
         java.util.Objects.requireNonNull(query, "query is required");
-        if (query.sets().stream().anyMatch(set -> ReferenceTokens.contains(set.value()))) {
+        if (query.set().stream().anyMatch(set -> ReferenceTokens.contains(set.value()))) {
             throw new UnsupportedOperationException("Attribute references in assignments are not supported in the "
                     + "CouchDB driver: an assignment cannot store an expression");
         }
-        CouchDBDocumentManager.super.update(query);
+        return CouchDBDocumentManager.super.update(query);
     }
 }
