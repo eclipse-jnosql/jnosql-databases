@@ -15,6 +15,7 @@
 package org.eclipse.jnosql.databases.milvus.communication;
 
 import org.eclipse.jnosql.communication.TypeReference;
+import org.eclipse.jnosql.communication.driver.ReferenceTokens;
 import org.eclipse.jnosql.communication.semistructured.CriteriaCondition;
 
 import java.util.LinkedHashMap;
@@ -56,6 +57,10 @@ final class MilvusFilterConverter {
         if (criteria.isNative()) {
             throw new UnsupportedOperationException(
                     "The Milvus driver does not support native functions in a metadata filter: boolean filter expressions have no abs, lower, upper, length, left or right");
+        }
+        if (ReferenceTokens.contains(criteria.element().value())) {
+            throw new UnsupportedOperationException("Attribute references in predicates are not supported in the Milvus driver: "
+                    + "the metadata filter is bound to literal parameters and a field-to-field or arithmetic expression is not verified against the configured client");
         }
         return switch (criteria.condition()) {
             case AND -> join(criteria, " and ");
