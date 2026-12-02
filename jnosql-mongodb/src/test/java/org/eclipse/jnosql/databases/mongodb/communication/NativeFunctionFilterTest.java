@@ -17,20 +17,26 @@ package org.eclipse.jnosql.databases.mongodb.communication;
 import com.mongodb.MongoClientSettings;
 import org.bson.BsonDocument;
 import org.bson.BsonString;
+import org.bson.Document;
 import org.bson.conversions.Bson;
 import org.eclipse.jnosql.communication.Condition;
+import org.eclipse.jnosql.communication.ReferenceToken;
 import org.eclipse.jnosql.communication.Value;
 import org.eclipse.jnosql.communication.function.FunctionArgument;
 import org.eclipse.jnosql.communication.function.NativeFunction;
 import org.eclipse.jnosql.communication.semistructured.CriteriaCondition;
 import org.eclipse.jnosql.communication.semistructured.CriteriaOperand;
+import org.eclipse.jnosql.communication.semistructured.Element;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Nested;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.CsvSource;
+import org.junit.jupiter.params.provider.MethodSource;
 import org.junit.jupiter.params.provider.ValueSource;
 
+import java.math.BigDecimal;
+import java.math.BigInteger;
 import java.util.List;
 
 import static org.assertj.core.api.Assertions.assertThat;
@@ -328,6 +334,329 @@ class NativeFunctionFilterTest {
 
             assertThatThrownBy(() -> convert(condition)).isInstanceOf(IllegalArgumentException.class)
                     .hasMessageContaining("position 2");
+        }
+    }
+
+    @Nested
+    @DisplayName("Given scalar operations and attribute references")
+    class ScalarOperations {
+
+        private CriteriaOperand operation(String name, FunctionArgument... arguments) {
+            return function(name, arguments);
+        }
+
+        private FunctionArgument nested(String name, FunctionArgument... arguments) {
+            return new FunctionArgument.NativeArgument(NativeFunction.of(name, arguments));
+        }
+
+        @ParameterizedTest(name = "{0} attribute comparison uses {1}")
+        @CsvSource({"gt,$gt", "gte,$gte", "lt,$lt", "lte,$lte", "eq,$eq"})
+        void shouldCompareAttributes(String type, String operator) {
+            var element = Element.of("stock", ReferenceToken.of("minimumStock"));
+            var condition = switch (type) {
+                case "gt" -> CriteriaCondition.gt(element);
+                case "gte" -> CriteriaCondition.gte(element);
+                case "lt" -> CriteriaCondition.lt(element);
+                case "lte" -> CriteriaCondition.lte(element);
+                default -> CriteriaCondition.eq(element);
+            };
+
+            var json = convert(condition);
+
+            assertSoftly(soft -> {
+                soft.assertThat(json).contains(operator + "\": [{\"$ifNull\": [\"$stock\", null]}, "
+                        + "{\"$ifNull\": [\"$minimumStock\", null]}]");
+                soft.assertThat(json).doesNotContain("$literal");
+            });
+        }
+
+        @Test
+        @DisplayName("A string equal to the attribute name stays a literal")
+        void shouldKeepLiteralApart() {
+            var json = convert(compare(function("UPPER", attribute("stock")), Condition.EQUALS,
+                    constant("$minimumStock")));
+
+            assertThat(json).contains("{\"$literal\": \"$minimumStock\"}")
+                    .doesNotContain("{\"$ifNull\": [\"$minimumStock\"");
+        }
+
+        @ParameterizedTest(name = "{0} is translated to {1}")
+        @CsvSource({"ADD,$add", "SUBTRACT,$subtract", "MULTIPLY,$multiply"})
+        void shouldTranslateBinaryArithmetic(String name, String operator) {
+            var condition = compare(operation(name, attribute("price"), attribute("quantity")),
+                    Condition.GREATER_THAN, constant(1000));
+
+            var json = convert(condition);
+
+            assertSoftly(soft -> {
+                soft.assertThat(json).contains("\"" + operator + "\": [\"$$f0a0\", \"$$f0a1\"]");
+                soft.assertThat(json).contains("\"f0a0\": {\"$cond\": [{\"$isNumber\"");
+                soft.assertThat(json).contains("\"$gt\"").contains("{\"$literal\": 1000}");
+            });
+        }
+
+        @Test
+        @DisplayName("The operand order of SUBTRACT is preserved")
+        void shouldKeepOperandOrder() {
+            var condition = compare(operation("SUBTRACT", attribute("income"), attribute("expenses")),
+                    Condition.EQUALS, constant(1));
+
+            assertThat(convert(condition)).containsSubsequence("\"f0a0\": ", "$income", "\"f0a1\": ", "$expenses");
+        }
+
+        @Test
+        @DisplayName("NEGATE multiplies by minus one and POSITIVE keeps the operand")
+        void shouldTranslateUnarySigns() {
+            var negate = convert(compare(operation("NEGATE", attribute("balance")), Condition.EQUALS, constant(1)));
+            var positive = convert(compare(operation("POSITIVE", attribute("balance")), Condition.EQUALS,
+                    constant(1)));
+
+            assertSoftly(soft -> {
+                soft.assertThat(negate).contains("\"$multiply\": [-1, \"$$f0a0\"]");
+                soft.assertThat(positive).doesNotContain("$multiply").contains("{\"$cond\": [{\"$or\"");
+            });
+        }
+
+        @Test
+        @DisplayName("ABS over a subtraction keeps the nested expression")
+        void shouldTranslateNestedArithmetic() {
+            var inner = nested("SUBTRACT", attribute("income"), attribute("expenses"));
+            var condition = compare(operation("ABS", inner), Condition.GREATER_THAN, constant(100));
+
+            assertThat(convert(condition)).contains("$abs").contains("$subtract").contains("$income")
+                    .contains("$expenses");
+        }
+
+        @Test
+        @DisplayName("A bound value is an ordinary literal")
+        void shouldUseBoundValue() {
+            var condition = compare(operation("MULTIPLY", attribute("price"),
+                    new FunctionArgument.ValueArgument(Value.of(3))), Condition.EQUALS, constant(9));
+
+            assertThat(convert(condition)).contains("\"f0a1\": {\"$literal\": 3}");
+        }
+
+        @Test
+        @DisplayName("A BigInteger that fits in a long becomes a long")
+        void shouldNormalizeBigInteger() {
+            var condition = compare(operation("ADD", attribute("a"),
+                    new FunctionArgument.ValueArgument(Value.of(BigInteger.TEN))), Condition.EQUALS, constant(1));
+
+            assertThat(convert(condition)).contains("{\"$literal\": 10}");
+        }
+
+        @Test
+        @DisplayName("A BigInteger beyond 64 bits is rejected")
+        void shouldRejectHugeBigInteger() {
+            var condition = compare(operation("ADD", attribute("a"), new FunctionArgument.ValueArgument(
+                    Value.of(BigInteger.ONE.shiftLeft(70)))), Condition.EQUALS, constant(1));
+
+            assertThatThrownBy(() -> convert(condition)).isInstanceOf(UnsupportedOperationException.class);
+        }
+
+        @Test
+        @DisplayName("DIVIDE is accepted with a fractional operand")
+        void shouldDivideFractional() {
+            var condition = compare(operation("DIVIDE", attribute("total"), FunctionArgument.literal(2.5)),
+                    Condition.EQUALS, constant(2));
+
+            assertThat(convert(condition)).contains("\"$divide\": [\"$$f0a0\", \"$$f0a1\"]");
+        }
+
+        @Test
+        @DisplayName("DIVIDE accepts a fractional operand nested in another operation")
+        void shouldDivideNestedFractional() {
+            var condition = compare(operation("DIVIDE", attribute("total"),
+                    nested("ADD", attribute("fee"), FunctionArgument.literal(1.5))),
+                    Condition.EQUALS, constant(2));
+
+            assertThat(convert(condition)).contains("$divide");
+        }
+
+        static java.util.stream.Stream<List<FunctionArgument>> invalidDivisions() {
+            return java.util.stream.Stream.of(
+                    List.of(attribute("a"), attribute("b")),
+                    List.of(attribute("a"), FunctionArgument.literal(2)),
+                    List.of(attribute("a"), FunctionArgument.literal(2.5F)),
+                    List.of(attribute("a"), FunctionArgument.literal(0.0)),
+                    List.of(attribute("a"), FunctionArgument.literal(BigDecimal.ZERO)));
+        }
+
+        @ParameterizedTest
+        @MethodSource("invalidDivisions")
+        @DisplayName("DIVIDE without a fractional operand or with a zero divisor is rejected")
+        void shouldRejectDivision(List<FunctionArgument> arguments) {
+            var condition = compare(operation("DIVIDE", arguments.toArray(FunctionArgument[]::new)), Condition.EQUALS, constant(1));
+
+            assertThatThrownBy(() -> convert(condition)).isInstanceOf(UnsupportedOperationException.class)
+                    .hasMessageContaining("MongoDB");
+        }
+
+        @Test
+        @DisplayName("CONCAT keeps the operand order and guards stored strings")
+        void shouldTranslateConcat() {
+            var inner = nested("CONCAT", attribute("firstName"), FunctionArgument.literal(" "));
+            var condition = compare(operation("CONCAT", inner, attribute("lastName")), Condition.EQUALS,
+                    constant("Ota Santana"));
+
+            var json = convert(condition);
+
+            assertSoftly(soft -> {
+                soft.assertThat(json).contains("\"$concat\": [\"$$f0a0\", \"$$f0a1\"]");
+                soft.assertThat(json).contains("\"$concat\": [\"$$f1a0\", \"$$f1a1\"]");
+                soft.assertThat(json).contains("{\"$literal\": \" \"}").contains("$type");
+            });
+        }
+
+        @Test
+        @DisplayName("LIKE ESCAPE becomes an anchored regular expression with escaped literals")
+        void shouldTranslateLikeEscape() {
+            var like = function("LIKE", attribute("code"), FunctionArgument.literal("ABC!_%"),
+                    FunctionArgument.literal("!"));
+            var condition = compare(like, Condition.EQUALS, constant(true));
+
+            var json = convert(condition);
+
+            assertSoftly(soft -> {
+                soft.assertThat(json).contains("\"$regexMatch\"");
+                soft.assertThat(json).contains("\"regex\": \"^\\\\x{41}\\\\x{42}\\\\x{43}\\\\x{5f}.*\\\\z\"");
+                soft.assertThat(json).contains("\"options\": \"s\"");
+            });
+        }
+
+        @Test
+        @DisplayName("LIKE ESCAPE translates single-character wildcards")
+        void shouldTranslateLikeWildcard() {
+            var like = function("LIKE", attribute("code"), FunctionArgument.literal("A_"),
+                    FunctionArgument.literal("!"));
+
+            assertThat(convert(compare(like, Condition.EQUALS, constant(true)))).contains("x{41}.\\\\z");
+        }
+
+        @Test
+        @DisplayName("LIKE ESCAPE with an invalid pattern keeps the core exception")
+        void shouldRejectInvalidLikePattern() {
+            var like = function("LIKE", attribute("code"), FunctionArgument.literal("A!B"),
+                    FunctionArgument.literal("!"));
+
+            assertThatThrownBy(() -> convert(compare(like, Condition.EQUALS, constant(true))))
+                    .isInstanceOf(IllegalArgumentException.class);
+        }
+
+        @Test
+        @DisplayName("LIKE ESCAPE with a stored pattern is rejected")
+        void shouldRejectAttributePattern() {
+            var like = function("LIKE", attribute("code"), attribute("pattern"), FunctionArgument.literal("!"));
+
+            assertThatThrownBy(() -> convert(compare(like, Condition.EQUALS, constant(true))))
+                    .isInstanceOf(UnsupportedOperationException.class);
+        }
+
+        @Test
+        @DisplayName("LIKE ESCAPE compared with false is rejected")
+        void shouldRejectLikeFalse() {
+            var like = function("LIKE", attribute("code"), FunctionArgument.literal("A"),
+                    FunctionArgument.literal("!"));
+
+            assertThatThrownBy(() -> convert(compare(like, Condition.EQUALS, constant(false))))
+                    .isInstanceOf(UnsupportedOperationException.class);
+        }
+
+        @Test
+        @DisplayName("An attribute reference inside IN is rejected instead of bound as a literal")
+        void shouldRejectReferenceInIn() {
+            var condition = compare(function("UPPER", attribute("name")), Condition.IN,
+                    constant(List.of("A", ReferenceToken.of("other"))));
+
+            assertThatThrownBy(() -> convert(condition)).isInstanceOf(UnsupportedOperationException.class);
+        }
+
+        @Test
+        @DisplayName("An attribute reference with a native function on the left is translated")
+        void shouldCompareFunctionWithReference() {
+            var condition = compare(function("UPPER", attribute("firstName")), Condition.EQUALS,
+                    new CriteriaOperand.Constant(Value.of(ReferenceToken.of("lastName"))));
+
+            assertThat(convert(condition)).contains("$toUpper").contains("{\"$ifNull\": [\"$lastName\", null]}");
+        }
+
+        @Test
+        @DisplayName("A $-prefixed referenced attribute is rejected")
+        void shouldRejectInjection() {
+            var condition = CriteriaCondition.eq(Element.of("stock", ReferenceToken.of("$where")));
+
+            assertThatThrownBy(() -> convert(condition)).isInstanceOf(IllegalArgumentException.class);
+        }
+    }
+
+    @Nested
+    @DisplayName("Given calculated assignments")
+    class Calculated {
+
+        private List<Document> pipeline(Element... sets) {
+            return NativeFunctionUpdate.pipeline(List.of(sets)).orElseThrow().stream()
+                    .map(stage -> (Document) stage).toList();
+        }
+
+        @Test
+        @DisplayName("Ordinary assignments do not create a pipeline")
+        void shouldIgnoreOrdinary() {
+            assertThat(NativeFunctionUpdate.pipeline(List.of(Element.of("name", "Ota")))).isEmpty();
+        }
+
+        @Test
+        @DisplayName("SET stock = stock - 1 becomes a $set stage")
+        void shouldCalculate() {
+            var function = NativeFunction.of("SUBTRACT", attribute("stock"), FunctionArgument.literal(1));
+
+            var stages = pipeline(Element.of("stock", function), Element.of("name", "Ota"));
+
+            var set = stages.get(0).get("$set", Document.class);
+            assertSoftly(soft -> {
+                soft.assertThat(stages).hasSize(1);
+                soft.assertThat(set.get("name")).isEqualTo(new Document("$literal", "Ota"));
+                soft.assertThat(set.get("stock", Document.class).toJson()).contains("$subtract").contains("$stock");
+            });
+        }
+
+        @Test
+        @DisplayName("A reference assignment copies the other attribute")
+        void shouldCopyAttribute() {
+            var stages = pipeline(Element.of("backup", ReferenceToken.of("name")));
+
+            assertThat(stages.get(0).get("$set", Document.class).toJson()).contains("$name");
+        }
+
+        @Test
+        @DisplayName("An existing function can be assigned")
+        void shouldAssignFunction() {
+            var stages = pipeline(Element.of("name", NativeFunction.of("UPPER", attribute("name"))));
+
+            assertThat(stages.get(0).toJson()).contains("$toUpper");
+        }
+
+        @Test
+        @DisplayName("A swap is evaluated by a single $set stage")
+        void shouldSwapInOneStage() {
+            var stages = pipeline(Element.of("a", ReferenceToken.of("b")), Element.of("b", ReferenceToken.of("a")));
+
+            assertThat(stages).hasSize(1);
+        }
+
+        @Test
+        @DisplayName("Repeated assignments and nested references are rejected")
+        void shouldRejectUnsafeAssignments() {
+            var function = NativeFunction.of("ABS", attribute("a"));
+
+            assertSoftly(soft -> {
+                soft.assertThatThrownBy(() -> pipeline(Element.of("a", function), Element.of("a", 1)))
+                        .isInstanceOf(UnsupportedOperationException.class);
+                soft.assertThatThrownBy(() -> pipeline(Element.of("tags", List.of(ReferenceToken.of("a")))))
+                        .isInstanceOf(UnsupportedOperationException.class);
+                soft.assertThatThrownBy(() -> pipeline(Element.of("a", function),
+                                Element.of("tags", List.of(ReferenceToken.of("a")))))
+                        .isInstanceOf(UnsupportedOperationException.class);
+            });
         }
     }
 }
