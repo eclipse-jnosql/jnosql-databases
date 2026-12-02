@@ -17,6 +17,7 @@ package org.eclipse.jnosql.databases.dynamodb.communication;
 import org.eclipse.jnosql.communication.Condition;
 import org.eclipse.jnosql.communication.ReferenceToken;
 import org.eclipse.jnosql.communication.TypeReference;
+import org.eclipse.jnosql.communication.Value;
 import org.eclipse.jnosql.communication.ValueUtil;
 import org.eclipse.jnosql.communication.driver.ReferenceTokens;
 import org.eclipse.jnosql.communication.function.FunctionArgument;
@@ -140,7 +141,12 @@ record DynamoDBUpdateExpression(String expression, Map<String, String> names, Ma
                     throw new UnsupportedOperationException("DynamoDB update does not support an attribute reference "
                             + "inside a collection");
                 }
-                return target + " = " + value(ValueUtil.convert(element.value()));
+                var storable = DynamoDBConverter.storable(element);
+                if (ReferenceTokens.contains(Value.of(storable))) {
+                    throw new UnsupportedOperationException("DynamoDB update does not support an attribute reference "
+                            + "inside a collection");
+                }
+                return target + " = " + value(storable);
             }
             return switch (calculated.get()) {
                 case ReferenceToken reference -> target + " = " + read(reference.value(), element.name());
@@ -177,6 +183,10 @@ record DynamoDBUpdateExpression(String expression, Map<String, String> names, Ma
         // the attributes of the item are read before the update, so an attribute written by another assignment is
         // rejected instead of relying on an evaluation order
         private String read(String attribute, String target) {
+            if (attribute.contains(".")) {
+                throw new UnsupportedOperationException("DynamoDB calculated update does not support the nested "
+                        + "path " + attribute);
+            }
             if (!attribute.equals(target) && targets.contains(attribute)) {
                 throw new UnsupportedOperationException("DynamoDB update does not support reading the attribute "
                         + attribute + " that another assignment writes");
