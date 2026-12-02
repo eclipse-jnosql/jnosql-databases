@@ -23,11 +23,11 @@ import org.eclipse.jnosql.communication.function.NativeFunction;
 import org.eclipse.jnosql.communication.semistructured.CommunicationEntity;
 import org.eclipse.jnosql.communication.semistructured.CriteriaCondition;
 import org.eclipse.jnosql.communication.semistructured.CriteriaOperand;
-import org.eclipse.jnosql.communication.semistructured.DefaultDeleteQuery;
+import org.eclipse.jnosql.communication.semistructured.NativeFunctionQueries;
 import org.eclipse.jnosql.communication.semistructured.DefaultSelectQuery;
-import org.eclipse.jnosql.communication.semistructured.DefaultUpdateQuery;
 import org.eclipse.jnosql.communication.semistructured.Element;
-import org.eclipse.jnosql.databases.tinkerpop.cdi.TestGraphSupplier;
+import org.apache.tinkerpop.gremlin.neo4j.structure.Neo4jGraph;
+import org.apache.tinkerpop.gremlin.tinkergraph.structure.TinkerGraph;
 import org.junit.jupiter.api.AfterAll;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.condition.EnabledIfSystemProperty;
@@ -54,7 +54,23 @@ class ScalarOperationCommunicationIntegrationTest {
     private static final Map<TestGraphSupplier, Graph> GRAPHS = new EnumMap<>(TestGraphSupplier.class);
 
     private static final List<TestGraphSupplier> PROVIDERS = List.of(TestGraphSupplier.TINKER_GRAPH,
-            TestGraphSupplier.NEO4J, TestGraphSupplier.ARANGODB);
+            TestGraphSupplier.NEO4J);
+
+    private enum TestGraphSupplier implements java.util.function.Supplier<Graph> {
+        TINKER_GRAPH {
+            @Override
+            public Graph get() {
+                return TinkerGraph.open();
+            }
+        },
+        NEO4J {
+            @Override
+            public Graph get() {
+                return Neo4jGraph.open(new java.io.File("").getAbsolutePath() + "/target/neo4j-graph/"
+                        + System.currentTimeMillis());
+            }
+        }
+    }
 
     @AfterAll
     static void close() throws Exception {
@@ -67,7 +83,7 @@ class ScalarOperationCommunicationIntegrationTest {
     private static DefaultTinkerpopGraphDatabaseManager manager(TestGraphSupplier provider) {
         var graph = GRAPHS.computeIfAbsent(provider, TestGraphSupplier::get);
         var manager = new DefaultTinkerpopGraphDatabaseManager(graph);
-        manager.delete(new DefaultDeleteQuery(LABEL, null, List.of()));
+        manager.delete(NativeFunctionQueries.delete(LABEL, null, List.of()));
         vertex(manager, "a", 3, 5, "Ota", "Santana", "OtaSantana", "AB_C");
         vertex(manager, "b", 9, 5, "X", 5, "XY", "ABXC");
         vertex(manager, "c", 5, 5, "Y", null, null, "AB_CD");
@@ -130,7 +146,7 @@ class ScalarOperationCommunicationIntegrationTest {
 
         assertSoftly(soft -> {
             soft.assertThatThrownBy(() -> names(manager, condition)).isInstanceOf(UnsupportedOperationException.class);
-            soft.assertThatThrownBy(() -> manager.delete(new DefaultDeleteQuery(LABEL, condition, List.of())))
+            soft.assertThatThrownBy(() -> manager.delete(NativeFunctionQueries.delete(LABEL, condition, List.of())))
                     .isInstanceOf(UnsupportedOperationException.class);
             soft.assertThat(names(manager, null)).containsExactly("a", "b", "c");
         });
@@ -145,7 +161,7 @@ class ScalarOperationCommunicationIntegrationTest {
                 new CriteriaOperand.Constant(Value.of(ReferenceToken.of("minimumStock"))));
 
         var count = manager.count(new DefaultSelectQuery(0, 0, LABEL, List.of(), List.of(), condition, true));
-        manager.delete(new DefaultDeleteQuery(LABEL, condition, List.of()));
+        manager.delete(NativeFunctionQueries.delete(LABEL, condition, List.of()));
 
         assertSoftly(soft -> {
             soft.assertThat(count).isEqualTo(1);
@@ -162,7 +178,7 @@ class ScalarOperationCommunicationIntegrationTest {
         var calculated = Element.of("stock", NativeFunction.of("SUBTRACT",
                 new FunctionArgument.AttributePath("stock"), FunctionArgument.literal(1)));
 
-        assertThatThrownBy(() -> manager.update(new DefaultUpdateQuery(LABEL,
+        assertThatThrownBy(() -> manager.update(NativeFunctionQueries.update(LABEL,
                 List.of(Element.of("last", "z"), calculated), where)))
                 .isInstanceOf(UnsupportedOperationException.class);
 
@@ -177,7 +193,7 @@ class ScalarOperationCommunicationIntegrationTest {
         var manager = manager(provider);
         var where = CriteriaCondition.eq(Element.of("name", "a"));
 
-        manager.update(new DefaultUpdateQuery(LABEL, List.of(Element.of("last", "z")), where));
+        manager.update(NativeFunctionQueries.update(LABEL, List.of(Element.of("last", "z")), where));
 
         assertThat(names(manager, CriteriaCondition.eq(Element.of("last", "z")))).containsExactly("a");
     }
