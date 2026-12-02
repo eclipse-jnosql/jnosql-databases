@@ -20,6 +20,7 @@ import org.bson.BsonDocument;
 import org.bson.Document;
 import org.bson.conversions.Bson;
 import org.eclipse.jnosql.communication.Condition;
+import org.eclipse.jnosql.communication.ReferenceToken;
 import org.eclipse.jnosql.communication.Value;
 import org.eclipse.jnosql.communication.function.FunctionArgument;
 import org.eclipse.jnosql.communication.function.NativeFunction;
@@ -226,6 +227,123 @@ class NativeFunctionManagerTest {
             assertThatThrownBy(() -> manager.update(NativeFunctionQueries.update("accounts",
                     List.of(Element.of("flag", true)), condition)))
                     .isInstanceOf(UnsupportedOperationException.class);
+            verifyNoInteractions(collection);
+        }
+    }
+
+    @Nested
+    @DisplayName("Given scalar operations and calculated updates")
+    class ScalarOperations {
+
+        static Stream<Arguments> conditions() {
+            return Stream.of(
+                    Arguments.of(CriteriaCondition.lt(Element.of("stock", ReferenceToken.of("minimumStock"))),
+                            "{\"$ifNull\": [\"$minimumStock\", null]}"),
+                    Arguments.of(CriteriaCondition.of(function("MULTIPLY", attribute("price"), attribute("quantity")),
+                            Condition.GREATER_THAN, constant(1000)), "$multiply"),
+                    Arguments.of(CriteriaCondition.of(function("CONCAT", attribute("firstName"),
+                                    FunctionArgument.literal(" ")), Condition.EQUALS, constant("Ota ")), "$concat"),
+                    Arguments.of(CriteriaCondition.of(function("LIKE", attribute("code"),
+                            FunctionArgument.literal("ABC!_%"), FunctionArgument.literal("!")),
+                            Condition.EQUALS, constant(true)), "$regexMatch"));
+        }
+
+        @ParameterizedTest
+        @MethodSource("conditions")
+        @DisplayName("Select, count and delete reach the client with the native filter")
+        void shouldReachClient(CriteriaCondition condition, String expected) {
+            manager.select(select(condition)).toList();
+            manager.count(select(condition));
+            manager.delete(NativeFunctionQueries.delete("accounts", condition, List.of()));
+
+            assertSoftly(soft -> {
+                soft.assertThat(captured("find")).contains("$expr").contains(expected);
+                soft.assertThat(captured("count")).contains("$expr").contains(expected);
+                soft.assertThat(captured("delete")).contains("$expr").contains(expected);
+            });
+        }
+
+        @Test
+        @DisplayName("A calculated update sends an aggregation pipeline and no expression object as a value")
+        void shouldSendPipeline() {
+            var sets = List.of(
+                    Element.of("stock", NativeFunction.of("SUBTRACT", attribute("stock"), FunctionArgument.literal(1))),
+                    Element.of("name", "Ota"));
+
+            manager.update(NativeFunctionQueries.update("accounts", sets, CriteriaCondition.eq(Element.of("_id", 1))));
+
+            var filter = ArgumentCaptor.forClass(Bson.class);
+            var pipeline = ArgumentCaptor.forClass(List.class);
+            verify(collection).updateMany(filter.capture(), pipeline.capture());
+            var stage = ((Bson) pipeline.getValue().get(0)).toBsonDocument(BsonDocument.class,
+                    MongoClientSettings.getDefaultCodecRegistry()).toJson();
+            assertSoftly(soft -> {
+                soft.assertThat(json(filter.getValue())).isEqualTo("{\"_id\": 1}");
+                soft.assertThat(pipeline.getValue()).hasSize(1);
+soft.assertThat(stage).startsWith("{\"$set\": {\"stock\": {\"$let\"");
+                soft.assertThat(stage).contains("\"name\": {\"$literal\": \"Ota\"}");
+            });
+        }
+
+        @Test
+        @DisplayName("An ordinary update keeps the classic update document")
+        void shouldKeepOrdinaryUpdate() {
+            manager.update(NativeFunctionQueries.update("accounts", List.of(Element.of("name", "Ota")),
+                    CriteriaCondition.eq(Element.of("_id", 1))));
+
+            var update = ArgumentCaptor.forClass(Bson.class);
+            verify(collection).updateMany(any(Bson.class), update.capture());
+            assertSoftly(soft -> soft.assertThat(json(update.getValue())).isEqualTo("{\"$set\": {\"name\": \"Ota\"}}"));
+        }
+
+        static Stream<Arguments> rejectedUpdates() {
+            var where = CriteriaCondition.eq(Element.of("_id", 1));
+            var invalid = NativeFunction.of("SOUNDEX", new FunctionArgument.AttributePath("name"));
+            var division = NativeFunction.of("DIVIDE", new FunctionArgument.AttributePath("stock"),
+                    FunctionArgument.literal(2));
+            return Stream.of(
+                    Arguments.of(List.of(Element.of("stock", 1), Element.of("name", invalid)), where),
+                    Arguments.of(List.of(Element.of("stock", division)), where),
+                    Arguments.of(List.of(Element.of("stock", ReferenceToken.of("$where"))), where),
+                    Arguments.of(List.of(Element.of("stock", ReferenceToken.of("a"))),
+                            CriteriaCondition.of(function("SOUNDEX", attribute("name")), Condition.EQUALS,
+                                    constant("A"))));
+        }
+
+        @ParameterizedTest
+        @MethodSource("rejectedUpdates")
+        @DisplayName("An invalid assignment or predicate is rejected before any client interaction")
+        void shouldRejectBeforeClient(List<Element> sets, CriteriaCondition where) {
+            assertThatThrownBy(() -> manager.update(NativeFunctionQueries.update("accounts", sets, where)))
+                    .isInstanceOfAny(UnsupportedOperationException.class, IllegalArgumentException.class);
+            verifyNoInteractions(collection);
+        }
+
+        static Stream<Arguments> rejectedConditions() {
+            return Stream.of(
+                    Arguments.of(CriteriaCondition.of(function("DIVIDE", attribute("a"), attribute("b")),
+                            Condition.EQUALS, constant(1))),
+                    Arguments.of(CriteriaCondition.of(function("LIKE", attribute("a"), attribute("p"),
+                            FunctionArgument.literal("!")), Condition.EQUALS, constant(true))),
+                    Arguments.of(CriteriaCondition.of(function("UPPER", attribute("a")), Condition.IN,
+                            constant(List.of(ReferenceToken.of("b"))))));
+        }
+
+        @ParameterizedTest
+        @MethodSource("rejectedConditions")
+        @DisplayName("Unsupported scalar predicates never reach the client")
+        void shouldRejectPredicates(CriteriaCondition condition) {
+            assertSoftly(soft -> {
+                soft.assertThatThrownBy(() -> manager.select(select(condition)))
+                        .isInstanceOf(UnsupportedOperationException.class);
+                soft.assertThatThrownBy(() -> manager.count(select(condition)))
+                        .isInstanceOf(UnsupportedOperationException.class);
+                soft.assertThatThrownBy(() -> manager.delete(NativeFunctionQueries.delete("accounts", condition,
+                        List.of()))).isInstanceOf(UnsupportedOperationException.class);
+                soft.assertThatThrownBy(() -> manager.update(NativeFunctionQueries.update("accounts",
+                        List.of(Element.of("flag", true)), condition)))
+                        .isInstanceOf(UnsupportedOperationException.class);
+            });
             verifyNoInteractions(collection);
         }
     }

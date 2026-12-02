@@ -14,6 +14,8 @@
  */
 package org.eclipse.jnosql.databases.qdrant.communication;
 
+import org.eclipse.jnosql.communication.driver.ReferenceTokens;
+import org.eclipse.jnosql.communication.semistructured.UpdateQuery;
 import io.qdrant.client.QdrantClient;
 import io.qdrant.client.ValueFactory;
 import io.qdrant.client.WithPayloadSelectorFactory;
@@ -285,6 +287,8 @@ final class QdrantVectorManager implements VectorManager {
         Objects.requireNonNull(query, "query is required");
         Vector vector = query.vector();
         String collection = query.name();
+        // an unsupported predicate is rejected before any request, so it never becomes an unfiltered search
+        Optional<Filter> filter = QdrantFilterConverter.convert(query.condition());
         Optional<Layout> layout = layout(collection);
         if (layout.isEmpty()) {
             return List.of();
@@ -298,7 +302,7 @@ final class QdrantVectorManager implements VectorManager {
                 .setWithPayload(payloadSelector(query.columns()))
                 .setWithVectors(WithVectorsSelectorFactory.enable(true));
         QdrantVectors.using(vector).ifPresent(builder::setUsing);
-        QdrantFilterConverter.convert(query.condition()).ifPresent(builder::setFilter);
+        filter.ifPresent(builder::setFilter);
         query.threshold().ifPresent(builder::setScoreThreshold);
         List<ScoredPoint> points = QdrantCalls.await(client.queryAsync(builder.build()));
         return points.stream()
@@ -471,5 +475,15 @@ final class QdrantVectorManager implements VectorManager {
             result = result == null ? current : result.thenComparing(current);
         }
         return result;
+    }
+
+    @Override
+    public Iterable<org.eclipse.jnosql.communication.semistructured.CommunicationEntity> update(UpdateQuery query) {
+        java.util.Objects.requireNonNull(query, "query is required");
+        if (query.set().stream().anyMatch(set -> ReferenceTokens.contains(set.value()))) {
+            throw new UnsupportedOperationException("Attribute references in assignments are not supported in the "
+                    + "Qdrant driver: an assignment cannot store an expression");
+        }
+        return VectorManager.super.update(query);
     }
 }

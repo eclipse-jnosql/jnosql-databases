@@ -14,6 +14,8 @@
  */
 package org.eclipse.jnosql.databases.milvus.communication;
 
+import org.eclipse.jnosql.communication.driver.ReferenceTokens;
+import org.eclipse.jnosql.communication.semistructured.UpdateQuery;
 import io.milvus.orm.iterator.QueryIterator;
 import io.milvus.response.QueryResultsWrapper;
 import io.milvus.v2.client.MilvusClientV2;
@@ -164,14 +166,15 @@ final class MilvusVectorManager implements VectorManager {
     @Override
     public long deleteAndCount(DeleteQuery query) {
         Objects.requireNonNull(query, "query is required");
+        // an unsupported predicate is rejected before any request, so it never becomes an unrestricted delete
+        Optional<MilvusFilterConverter.Filter> filter = MilvusFilterConverter.convert(query.condition());
         String collection = query.name();
         Optional<MilvusCollectionSchema> schema = schema(collection);
         if (schema.isEmpty()) {
             return 0L;
         }
         ensureLoaded(collection);
-        Expression expression = expression(query.condition().flatMap(c -> MilvusFilterConverter.convert(Optional.of(c))),
-                schema.get());
+        Expression expression = expression(filter, schema.get());
         return client.delete(DeleteReq.builder()
                 .databaseName(database)
                 .collectionName(collection)
@@ -188,13 +191,14 @@ final class MilvusVectorManager implements VectorManager {
             throw new UnsupportedOperationException("Milvus does not support sorting regular queries: "
                     + "the order of a query is not guaranteed");
         }
+        Optional<MilvusFilterConverter.Filter> filter = MilvusFilterConverter.convert(query.condition());
         String collection = query.name();
         Optional<MilvusCollectionSchema> schema = schema(collection);
         if (schema.isEmpty()) {
             return Stream.empty();
         }
         ensureLoaded(collection);
-        Expression expression = expression(MilvusFilterConverter.convert(query.condition()), schema.get());
+        Expression expression = expression(filter, schema.get());
         long skip = query.skip();
         long limit = query.limit();
         QueryIteratorReq request = QueryIteratorReq.builder()
@@ -291,6 +295,8 @@ final class MilvusVectorManager implements VectorManager {
         if (query.limit() <= 0) {
             throw new IllegalArgumentException("A vector search requires a positive limit");
         }
+        // an unsupported predicate is rejected before any request, so it never becomes an unfiltered search
+        Optional<MilvusFilterConverter.Filter> filter = MilvusFilterConverter.convert(query.condition());
         String collection = query.name();
         Optional<MilvusCollectionSchema> schema = schema(collection);
         if (schema.isEmpty()) {
@@ -319,8 +325,7 @@ final class MilvusVectorManager implements VectorManager {
                 .outputFields(outputFields(query.columns(), description))
                 .searchParams(searchParams)
                 .consistencyLevel(settings.consistency());
-        MilvusFilterConverter.convert(query.condition()).ifPresent(filter ->
-                builder.filter(filter.expression()).filterTemplateValues(filter.parameters()));
+        filter.ifPresent(f -> builder.filter(f.expression()).filterTemplateValues(f.parameters()));
         SearchResp response = client.search(builder.build());
         List<CommunicationEntity> entities = new ArrayList<>();
         if (!response.getSearchResults().isEmpty()) {
@@ -476,5 +481,15 @@ final class MilvusVectorManager implements VectorManager {
         }
         Object lowest = schema.idType() == io.milvus.v2.common.DataType.Int64 ? (Object) Long.MIN_VALUE : "";
         return new Expression(MilvusRowConverter.ID_FIELD + " >= {all}", Map.of("all", lowest));
+    }
+
+    @Override
+    public Iterable<org.eclipse.jnosql.communication.semistructured.CommunicationEntity> update(UpdateQuery query) {
+        java.util.Objects.requireNonNull(query, "query is required");
+        if (query.set().stream().anyMatch(set -> ReferenceTokens.contains(set.value()))) {
+            throw new UnsupportedOperationException("Attribute references in assignments are not supported in the "
+                    + "Milvus driver: an assignment cannot store an expression");
+        }
+        return VectorManager.super.update(query);
     }
 }

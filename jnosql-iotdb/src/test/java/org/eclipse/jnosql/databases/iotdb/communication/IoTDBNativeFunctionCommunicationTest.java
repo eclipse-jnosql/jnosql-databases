@@ -18,6 +18,7 @@ import org.apache.iotdb.isession.ITableSession;
 import org.apache.iotdb.isession.SessionDataSet;
 import org.apache.iotdb.isession.pool.ITableSessionPool;
 import org.eclipse.jnosql.communication.Condition;
+import org.eclipse.jnosql.communication.ReferenceToken;
 import org.eclipse.jnosql.communication.Value;
 import org.eclipse.jnosql.communication.function.FunctionArgument;
 import org.eclipse.jnosql.communication.function.NativeFunction;
@@ -173,6 +174,72 @@ class IoTDBNativeFunctionCommunicationTest {
                         List.of()))).isInstanceOf(UnsupportedOperationException.class);
                 soft.assertThatThrownBy(() -> manager.update(NativeFunctionQueries.update("sensor_reading",
                         List.of(Element.of("value", 1)), condition))).isInstanceOf(UnsupportedOperationException.class);
+            });
+            verifyNoInteractions(pool, session);
+        }
+    }
+
+    @Nested
+    @DisplayName("Given scalar operations")
+    class ScalarOperations {
+
+        @Test
+        @DisplayName("An attribute comparison is sent as quoted columns")
+        void shouldSendAttributeComparison() throws Exception {
+            manager.select(select(CriteriaCondition.lt(Element.of("stock", ReferenceToken.of("minimumStock"))), false));
+
+            assertThat(capturedSql()).isEqualTo(
+                    "SELECT * FROM \"sensor_reading\" WHERE (\"stock\" < \"minimumStock\")");
+        }
+
+        @Test
+        @DisplayName("COUNT sends the arithmetic predicate")
+        void shouldSendArithmeticCount() throws Exception {
+            var condition = CriteriaCondition.of(fn("MULTIPLY", attr("price"), attr("quantity")),
+                    Condition.GREATER_THAN, constant(1000));
+
+            manager.count(select(condition, true));
+
+            assertThat(capturedSql()).isEqualTo(
+                    "SELECT COUNT(*) FROM \"sensor_reading\" WHERE ((\"price\" * \"quantity\") > 1000)");
+        }
+
+        @ParameterizedTest(name = "{0}")
+        @MethodSource("rejected")
+        void shouldRejectWithoutQuery(String name, CriteriaCondition condition) {
+            assertSoftly(soft -> {
+                soft.assertThatThrownBy(() -> manager.select(select(condition, false)))
+                        .isInstanceOf(UnsupportedOperationException.class);
+                soft.assertThatThrownBy(() -> manager.count(select(condition, true)))
+                        .isInstanceOf(UnsupportedOperationException.class);
+            });
+            verifyNoInteractions(pool, session);
+        }
+
+        static Stream<Arguments> rejected() {
+            return Stream.of(
+                    Arguments.of("integer division", CriteriaCondition.of(fn("DIVIDE", attr("a"), 
+                            new FunctionArgument.ValueArgument(Value.of(2))), Condition.EQUALS, constant(1))),
+                    Arguments.of("temporal reference",
+                            CriteriaCondition.lt(Element.of("_id", ReferenceToken.of("other")))),
+                    Arguments.of("LENGTH in arithmetic", CriteriaCondition.of(fn("ADD",
+                            new FunctionArgument.NativeArgument(NativeFunction.of("LENGTH", attr("name"))),
+                            new FunctionArgument.ValueArgument(Value.of(1))), Condition.EQUALS, constant(1))));
+        }
+
+        @Test
+        @DisplayName("Calculated and reference updates and deletes never reach the client")
+        void shouldRejectMutations() {
+            var calculated = Element.of("value", NativeFunction.of("SUBTRACT", attr("value"),
+                    new FunctionArgument.ValueArgument(Value.of(1))));
+            var reference = CriteriaCondition.lt(Element.of("stock", ReferenceToken.of("minimumStock")));
+
+            assertSoftly(soft -> {
+                soft.assertThatThrownBy(() -> manager.update(NativeFunctionQueries.update("sensor_reading",
+                        List.of(calculated), CriteriaCondition.eq(Element.of("location", "Lisbon")))))
+                        .isInstanceOf(UnsupportedOperationException.class);
+                soft.assertThatThrownBy(() -> manager.delete(NativeFunctionQueries.delete("sensor_reading", reference,
+                        List.of()))).isInstanceOf(UnsupportedOperationException.class);
             });
             verifyNoInteractions(pool, session);
         }

@@ -20,6 +20,7 @@ import io.qdrant.client.grpc.Common.Filter;
 import io.qdrant.client.grpc.Common.PointId;
 import io.qdrant.client.grpc.Common.Range;
 import org.eclipse.jnosql.communication.TypeReference;
+import org.eclipse.jnosql.communication.driver.ReferenceTokens;
 import org.eclipse.jnosql.communication.semistructured.CriteriaCondition;
 
 import java.util.List;
@@ -58,6 +59,10 @@ final class QdrantFilterConverter {
         if (criteria.isNative()) {
             throw new UnsupportedOperationException(
                     "The Qdrant driver does not support native functions in a metadata filter: payload conditions match stored values only and have no scalar functions");
+        }
+        if (ReferenceTokens.contains(criteria.element().value())) {
+            throw new UnsupportedOperationException("Attribute references in predicates are not supported in the Qdrant driver: "
+                    + "payload conditions compare a field with a value");
         }
         String field = criteria.element().name();
         Object value = QdrantValueWriteDecorator.convert(criteria.element().value());

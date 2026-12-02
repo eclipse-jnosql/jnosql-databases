@@ -18,6 +18,7 @@ import org.apache.tinkerpop.gremlin.structure.Graph;
 import org.apache.tinkerpop.gremlin.structure.T;
 import org.apache.tinkerpop.gremlin.tinkergraph.structure.TinkerGraph;
 import org.eclipse.jnosql.communication.Condition;
+import org.eclipse.jnosql.communication.ReferenceToken;
 import org.eclipse.jnosql.communication.Value;
 import org.eclipse.jnosql.communication.function.FunctionArgument;
 import org.eclipse.jnosql.communication.function.NativeFunction;
@@ -180,6 +181,201 @@ class TinkerpopNativeFunctionTest {
                     manager.delete(NativeFunctionQueries.delete("person", condition, List.of())))
                     .isInstanceOf(UnsupportedOperationException.class));
             assertThat(graph.traversal().V().count().next()).isEqualTo(4L);
+        }
+    }
+
+    private static CriteriaCondition compare(CriteriaOperand left, Condition condition, Object value) {
+        return CriteriaCondition.of(left, condition, constant(value));
+    }
+
+    private static FunctionArgument nestedArg(String name, FunctionArgument... args) {
+        return new FunctionArgument.NativeArgument(NativeFunction.of(name, args));
+    }
+
+    private static CriteriaCondition reference(Condition condition, String left, String right) {
+        return CriteriaCondition.of(new CriteriaOperand.Attribute(left), condition,
+                new CriteriaOperand.Constant(Value.of(ReferenceToken.of(right))));
+    }
+
+    private static CriteriaCondition like(String pattern) {
+        return compare(fn("LIKE", attr("code"), value(pattern), value("!")), Condition.EQUALS, true);
+    }
+
+    static Stream<Arguments> scalar() {
+        var fullName = CriteriaCondition.of(fn("CONCAT", attr("first"), attr("last")), Condition.EQUALS,
+                new CriteriaOperand.Attribute("full"));
+        var spaced = compare(fn("CONCAT", nestedArg("CONCAT", attr("first"), value(" ")), attr("last")),
+                Condition.EQUALS, "Ota Santana");
+        var inclusive = CriteriaCondition.of(fn("CONCAT", attr("first"), value("!")), Condition.BETWEEN,
+                constant(List.of("Ota!", "Ota!")));
+        return Stream.of(
+                Arguments.of("stock < minimumStock", reference(Condition.LESSER_THAN, "stock", "minimumStock"), List.of("a")),
+                Arguments.of("stock = minimumStock", reference(Condition.EQUALS, "stock", "minimumStock"), List.of("c")),
+                Arguments.of("stock > minimumStock", reference(Condition.GREATER_THAN, "stock", "minimumStock"), List.of("b")),
+                Arguments.of("stock >= minimumStock", reference(Condition.GREATER_EQUALS_THAN, "stock", "minimumStock"),
+                        List.of("b", "c")),
+                Arguments.of("stock <= minimumStock", reference(Condition.LESSER_EQUALS_THAN, "stock", "minimumStock"),
+                        List.of("a", "c")),
+                Arguments.of("NOT a reference", reference(Condition.LESSER_THAN, "stock", "minimumStock").negate(),
+                        List.of("b", "c")),
+                Arguments.of("reference inside AND", CriteriaCondition.and(CriteriaCondition.eq(Element.of("first", "X")),
+                        reference(Condition.GREATER_THAN, "stock", "minimumStock")), List.of("b")),
+                Arguments.of("CONCAT = attribute", fullName, List.of("a")),
+                Arguments.of("nested CONCAT", spaced, List.of("a")),
+                Arguments.of("CONCAT IN", CriteriaCondition.of(fn("CONCAT", attr("first"), value(" ")), Condition.IN,
+                        constant(List.of("Ota ", "Z "))), List.of("a")),
+                Arguments.of("CONCAT BETWEEN includes the upper bound", inclusive, List.of("a")),
+                Arguments.of("LIKE ESCAPE literal underscore", like("AB!_C"), List.of("a")),
+                Arguments.of("LIKE ESCAPE wildcard", like("AB!_%"), List.of("a", "c")),
+                Arguments.of("NOT LIKE ESCAPE", like("AB!_%").negate(), List.of("b")));
+    }
+
+    static Stream<Arguments> unsupportedScalar() {
+        return Stream.of(
+                Arguments.of("ADD", compare(fn("ADD", attr("stock"), value(1)), Condition.EQUALS, 4)),
+                Arguments.of("SUBTRACT", compare(fn("SUBTRACT", attr("stock"), value(1)), Condition.EQUALS, 2)),
+                Arguments.of("MULTIPLY", compare(fn("MULTIPLY", attr("stock"), attr("minimumStock")),
+                        Condition.GREATER_THAN, 10)),
+                Arguments.of("DIVIDE", compare(fn("DIVIDE", attr("stock"), value(2.5)), Condition.EQUALS, 1)),
+                Arguments.of("NEGATE", compare(fn("NEGATE", attr("stock")), Condition.LESSER_THAN, 0)),
+                Arguments.of("POSITIVE", compare(fn("POSITIVE", attr("stock")), Condition.LESSER_THAN, 0)),
+                Arguments.of("ABS of a difference", compare(fn("ABS", nestedArg("SUBTRACT", attr("stock"),
+                        attr("minimumStock"))), Condition.GREATER_THAN, 100)),
+                Arguments.of("CONCAT with a null", compare(fn("CONCAT", attr("first"), value(null)), Condition.EQUALS, "x")),
+                Arguments.of("CONCAT compared with null", compare(fn("CONCAT", attr("first"), value("x")),
+                        Condition.EQUALS, null)),
+                Arguments.of("CONCAT with plain LIKE", CriteriaCondition.of(fn("CONCAT", attr("first"), value("x")),
+                        Condition.LIKE, constant("O%"))),
+                Arguments.of("LIKE ESCAPE false", compare(fn("LIKE", attr("code"), value("A"), value("!")),
+                        Condition.EQUALS, false)),
+                Arguments.of("LIKE ESCAPE greater", compare(fn("LIKE", attr("code"), value("A"), value("!")),
+                        Condition.GREATER_THAN, 1)),
+                Arguments.of("LIKE ESCAPE pattern attribute", compare(fn("LIKE", attr("code"), attr("first"),
+                        value("!")), Condition.EQUALS, true)),
+                Arguments.of("reference in IN", CriteriaCondition.in(Element.of("a", List.of(ReferenceToken.of("b"))))),
+                Arguments.of("reference in LIKE", CriteriaCondition.like(Element.of("a", ReferenceToken.of("b")))),
+                Arguments.of("reference in BETWEEN", CriteriaCondition.between(Element.of("a",
+                        List.of(ReferenceToken.of("b"), 3)))));
+    }
+
+    @Nested
+    @DisplayName("Given scalar operations")
+    class ScalarOperations {
+
+        private Graph scalarGraph;
+
+        @BeforeEach
+        void fill() {
+            scalarGraph = TinkerGraph.open();
+            scalarGraph.addVertex(T.label, "person", "name", "a", "stock", 3, "minimumStock", 5, "first", "Ota",
+                    "last", "Santana", "full", "OtaSantana", "code", "AB_C");
+            scalarGraph.addVertex(T.label, "person", "name", "b", "stock", 9, "minimumStock", 5, "first", "X",
+                    "last", 5, "full", "XY", "code", "ABXC");
+            scalarGraph.addVertex(T.label, "person", "name", "c", "stock", 5L, "minimumStock", 5.0, "first", "Y",
+                    "code", "AB_CD");
+        }
+
+        @AfterEach
+        void close() throws Exception {
+            scalarGraph.close();
+        }
+
+        private List<Object> names(CriteriaCondition condition) {
+            var manager = new DefaultTinkerpopGraphDatabaseManager(scalarGraph);
+            return manager.select(new DefaultSelectQuery(0, 0, "person", List.of(), List.of(), condition, false))
+                    .map(entity -> entity.find("name").orElseThrow().get())
+                    .sorted().toList();
+        }
+
+        @ParameterizedTest(name = "{0}")
+        @MethodSource("org.eclipse.jnosql.databases.tinkerpop.communication.TinkerpopNativeFunctionTest#scalar")
+        @DisplayName("The portable traversal selects the expected vertices of an in-memory reference graph")
+        void shouldSelect(String name, CriteriaCondition condition, List<String> expected) {
+            assertSoftly(soft -> soft.assertThat(names(condition)).containsExactlyElementsOf(expected));
+        }
+
+        @Test
+        @DisplayName("An attribute reference is a labelled step comparison and never a literal value")
+        void shouldBuildTheTraversalStructure() {
+            var traversal = TraversalExecutor.getPredicate(reference(Condition.LESSER_THAN, "stock", "minimumStock"));
+
+            assertSoftly(soft -> soft.assertThat(traversal.toString())
+                    .isEqualTo("[StartStep(null)@[jnosql.vertex], PropertiesStep([minimumStock],value)@[jnosql.right], "
+                            + "SelectOneStep(last,jnosql.vertex,null), PropertiesStep([stock],value), "
+                            + "WherePredicateStep(null,lt(jnosql.right))]"));
+        }
+
+        @Test
+        @DisplayName("CONCAT is the guarded concat step with no lambda, script or math step")
+        void shouldNotUseLambdas() {
+            var traversal = TraversalExecutor.getPredicate(CriteriaCondition.of(
+                    fn("CONCAT", attr("first"), attr("last")), Condition.EQUALS, constant("OtaSantana")));
+
+            assertSoftly(soft -> soft.assertThat(traversal.toString())
+                    .isEqualTo("[StartStep(null)@[jnosql.vertex], PropertiesStep([last],value), "
+                            + "IsStep(typeOf(STRING))@[jnosql.operand.0], SelectOneStep(last,jnosql.vertex,null), "
+                            + "PropertiesStep([first],value), IsStep(typeOf(STRING)), "
+                            + "ConcatStep([[SelectOneStep(last,jnosql.operand.0,null)]]), IsStep(eq(OtaSantana))]"));
+        }
+
+        @ParameterizedTest(name = "{0}")
+        @MethodSource("org.eclipse.jnosql.databases.tinkerpop.communication.TinkerpopNativeFunctionTest#unsupportedScalar")
+        @DisplayName("Unsupported combinations are rejected before the graph is touched")
+        void shouldReject(String name, CriteriaCondition condition) {
+            var spied = spy(scalarGraph);
+            var manager = new DefaultTinkerpopGraphDatabaseManager(spied);
+
+            assertSoftly(soft -> {
+                soft.assertThatThrownBy(() -> manager.select(
+                        new DefaultSelectQuery(0, 0, "person", List.of(), List.of(), condition, false)).toList())
+                        .isInstanceOf(UnsupportedOperationException.class);
+                soft.assertThatThrownBy(() -> manager.count(
+                        new DefaultSelectQuery(0, 0, "person", List.of(), List.of(), condition, true)))
+                        .isInstanceOf(UnsupportedOperationException.class);
+                soft.assertThatThrownBy(() -> manager.delete(NativeFunctionQueries.delete("person", condition, List.of())))
+                        .isInstanceOf(UnsupportedOperationException.class);
+            });
+            verify(spied, never()).tx();
+            assertThat(scalarGraph.traversal().V().count().next()).isEqualTo(3L);
+        }
+
+        @Test
+        @DisplayName("A malformed escape is an invalid argument")
+        void shouldRejectMalformedEscape() {
+            assertSoftly(soft -> soft.assertThatThrownBy(() -> names(like("AB!")))
+                    .isInstanceOf(IllegalArgumentException.class));
+        }
+
+        static Stream<Element> assignments() {
+            return Stream.of(Element.of("stock", ReferenceToken.of("minimumStock")),
+                    Element.of("stock", NativeFunction.of("SUBTRACT", attr("stock"), value(1))),
+                    Element.of("first", NativeFunction.of("UPPER", attr("first"))));
+        }
+
+        @ParameterizedTest
+        @MethodSource("assignments")
+        @DisplayName("Calculated assignments are rejected and no vertex changes")
+        void shouldRejectCalculatedUpdate(Element assignment) {
+            var spied = spy(scalarGraph);
+            var manager = new DefaultTinkerpopGraphDatabaseManager(spied);
+            var query = NativeFunctionQueries.update("person", List.of(Element.of("last", "z"), assignment),
+                    CriteriaCondition.eq(Element.of("name", "a")));
+
+            assertSoftly(soft -> soft.assertThatThrownBy(() -> manager.update(query))
+                    .isInstanceOf(UnsupportedOperationException.class));
+            verify(spied, never()).tx();
+            assertThat(scalarGraph.traversal().V().has("name", "a").values("last").next()).isEqualTo("Santana");
+        }
+
+        @Test
+        @DisplayName("An ordinary update keeps working")
+        void shouldKeepOrdinaryUpdates() {
+            var manager = new DefaultTinkerpopGraphDatabaseManager(scalarGraph);
+
+            manager.update(NativeFunctionQueries.update("person", List.of(Element.of("last", "z")),
+                    CriteriaCondition.eq(Element.of("name", "a"))));
+
+            assertThat(scalarGraph.traversal().V().has("name", "a").values("last").next()).isEqualTo("z");
         }
     }
 }

@@ -16,6 +16,7 @@ package org.eclipse.jnosql.databases.ravendb.communication;
 
 import net.ravendb.client.documents.DocumentStore;
 import org.eclipse.jnosql.communication.Condition;
+import org.eclipse.jnosql.communication.ReferenceToken;
 import org.eclipse.jnosql.communication.Value;
 import org.eclipse.jnosql.communication.function.FunctionArgument;
 import org.eclipse.jnosql.communication.function.NativeFunction;
@@ -78,9 +79,33 @@ class RavenNativeFunctionRejectionTest {
                 Condition.EQUALS, new CriteriaOperand.Constant(Value.of("OTA")));
     }
 
+    private static CriteriaCondition scalar(String name, Object... extra) {
+        var arguments = new java.util.ArrayList<FunctionArgument>();
+        arguments.add(new FunctionArgument.AttributePath("price"));
+        for (Object value : extra) {
+            arguments.add(new FunctionArgument.ValueArgument(Value.of(value)));
+        }
+        return CriteriaCondition.of(new CriteriaOperand.Function(NativeFunction.of(name,
+                arguments.toArray(FunctionArgument[]::new))), Condition.GREATER_THAN,
+                new CriteriaOperand.Constant(Value.of(1000)));
+    }
+
     static Stream<Arguments> conditions() {
         var plain = CriteriaCondition.eq(Element.of("age", 1));
         return Stream.of(
+                Arguments.of("reference EQUALS", CriteriaCondition.eq(Element.of("a", ReferenceToken.of("b")))),
+                Arguments.of("reference LESSER_THAN", CriteriaCondition.lt(Element.of("a", ReferenceToken.of("b")))),
+                Arguments.of("reference in AND", CriteriaCondition.and(plain,
+                        CriteriaCondition.gte(Element.of("a", ReferenceToken.of("b"))))),
+                Arguments.of("reference in NOT", CriteriaCondition.gt(Element.of("a", ReferenceToken.of("b"))).negate()),
+                Arguments.of("ADD", scalar("ADD", 1)),
+                Arguments.of("SUBTRACT", scalar("SUBTRACT", 1)),
+                Arguments.of("MULTIPLY", scalar("MULTIPLY", 2)),
+                Arguments.of("DIVIDE", scalar("DIVIDE", 2.5)),
+                Arguments.of("NEGATE", scalar("NEGATE")),
+                Arguments.of("POSITIVE", scalar("POSITIVE")),
+                Arguments.of("CONCAT", scalar("CONCAT", "x")),
+                Arguments.of("LIKE ESCAPE", scalar("LIKE", "A!_%", "!")),
                 Arguments.of("ABS", function("ABS")),
                 Arguments.of("LENGTH", function("LENGTH")),
                 Arguments.of("LOWER", function("LOWER")),
@@ -150,6 +175,31 @@ class RavenNativeFunctionRejectionTest {
             assertSoftly(soft -> soft.assertThatThrownBy(() -> manager.select(query))
                     .isInstanceOf(UnsupportedOperationException.class));
             verify(MockedRavenProducer.STORE, never()).openSession();
+        }
+    }
+
+    @Nested
+    @DisplayName("Given calculated assignments")
+    class CalculatedUpdates {
+
+        @ParameterizedTest
+        @MethodSource("assignments")
+        @DisplayName("They are rejected before any session is opened")
+        void shouldRejectCalculatedUpdate(Element assignment) {
+            var query = NativeFunctionQueries.update("people", List.of(Element.of("age", 1), assignment),
+                    CriteriaCondition.eq(Element.of("name", "x")));
+
+            assertSoftly(soft -> soft.assertThatThrownBy(() -> manager.update(query))
+                    .isInstanceOf(UnsupportedOperationException.class));
+            verify(MockedRavenProducer.STORE, never()).openSession();
+            verifyNoInteractions(MockedRavenProducer.SESSION, MockedRavenProducer.QUERY);
+        }
+
+        static Stream<Element> assignments() {
+            return Stream.of(Element.of("stock", ReferenceToken.of("stock")),
+                    Element.of("stock", NativeFunction.of("SUBTRACT", new FunctionArgument.AttributePath("stock"),
+                            new FunctionArgument.ValueArgument(Value.of(1)))),
+                    Element.of("name", NativeFunction.of("UPPER", new FunctionArgument.AttributePath("name"))));
         }
     }
 

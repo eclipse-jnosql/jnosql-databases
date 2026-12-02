@@ -14,6 +14,10 @@
  */
 package org.eclipse.jnosql.databases.qdrant.communication;
 
+import org.eclipse.jnosql.mapping.vector.VectorSelectQuery;
+import org.eclipse.jnosql.mapping.vector.DenseVector;
+import org.eclipse.jnosql.communication.semistructured.NativeFunctionQueries;
+import org.eclipse.jnosql.communication.ReferenceToken;
 import io.qdrant.client.QdrantClient;
 import org.eclipse.jnosql.communication.Condition;
 import org.eclipse.jnosql.communication.Value;
@@ -22,10 +26,11 @@ import org.eclipse.jnosql.communication.function.NativeFunction;
 import org.eclipse.jnosql.communication.semistructured.CriteriaCondition;
 import org.eclipse.jnosql.communication.semistructured.CriteriaOperand;
 import org.eclipse.jnosql.communication.semistructured.Element;
-import org.eclipse.jnosql.communication.semistructured.NativeFunctionQueries;
 import org.eclipse.jnosql.communication.semistructured.DefaultSelectQuery;
 import org.eclipse.jnosql.communication.semistructured.SelectQuery;
 import java.util.List;
+import static org.mockito.Mockito.verifyNoInteractions;
+import static org.mockito.Mockito.when;
 import static org.mockito.Mockito.mock;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Nested;
@@ -131,5 +136,92 @@ class QdrantNativeFunctionRejectionTest {
 
             assertSoftly(soft -> soft.assertThat(QdrantFilterConverter.convert(Optional.of(condition))).isPresent());
         }
+    }
+
+    private static Element calculatedSet(String column, String name, FunctionArgument... arguments) {
+        return Element.of(column, NativeFunction.of(name, arguments));
+    }
+
+    static Stream<Arguments> references() {
+        var plain = CriteriaCondition.eq(Element.of("year", 1));
+        var reference = CriteriaCondition.lt(Element.of("year", ReferenceToken.of("minimumYear")));
+        return Stream.of(
+                Arguments.of("EQUALS", CriteriaCondition.eq(Element.of("year", ReferenceToken.of("minimumYear")))),
+                Arguments.of("LESSER_THAN", reference),
+                Arguments.of("GREATER_EQUALS_THAN",
+                        CriteriaCondition.gte(Element.of("year", ReferenceToken.of("minimumYear")))),
+                Arguments.of("IN", CriteriaCondition.in(Element.of("year", List.of(ReferenceToken.of("a"))))),
+                Arguments.of("BETWEEN", CriteriaCondition.between(Element.of("year",
+                        List.of(ReferenceToken.of("low"), 10)))),
+                Arguments.of("AND group", CriteriaCondition.and(plain, reference)),
+                Arguments.of("OR group", CriteriaCondition.or(reference, plain)),
+                Arguments.of("NOT", reference.negate()));
+    }
+
+    static Stream<Arguments> assignments() {
+        var year = new FunctionArgument.AttributePath("year");
+        var one = new FunctionArgument.ValueArgument(Value.of(1));
+        return Stream.of(
+                Arguments.of("subtraction", List.of(calculatedSet("year", "SUBTRACT", year, one))),
+                Arguments.of("addition", List.of(calculatedSet("year", "ADD", year, one))),
+                Arguments.of("existing function", List.of(calculatedSet("title", "UPPER",
+                        new FunctionArgument.AttributePath("title")))),
+                Arguments.of("concatenation", List.of(calculatedSet("title", "CONCAT",
+                        new FunctionArgument.AttributePath("title"), new FunctionArgument.ValueArgument(Value.of("x"))))),
+                Arguments.of("attribute reference", List.of(Element.of("a", ReferenceToken.of("b")))),
+                Arguments.of("reference inside a collection", List.of(Element.of("tags", List.of(ReferenceToken.of("b"))))),
+                Arguments.of("ordinary next to calculated", List.of(Element.of("flag", true),
+                        calculatedSet("year", "ADD", year, one))));
+    }
+
+    @Nested
+    @DisplayName("Given scalar operations")
+    class ScalarOperations {
+
+        private final QdrantClient client = mock(QdrantClient.class);
+        private final QdrantVectorManager manager = new QdrantVectorManager(client, "library",
+                new QdrantCollectionSettings(QdrantDistance.COSINE, null));
+
+        @ParameterizedTest(name = "{0}")
+        @MethodSource("org.eclipse.jnosql.databases.qdrant.communication.QdrantNativeFunctionRejectionTest#references")
+        @DisplayName("An attribute comparison is rejected by the filter converter")
+        void shouldRejectInFilter(String name, CriteriaCondition condition) {
+            assertSoftly(soft -> soft.assertThatThrownBy(() -> QdrantFilterConverter.convert(Optional.of(condition)))
+                    .isInstanceOf(UnsupportedOperationException.class).hasMessageContaining("Attribute references"));
+        }
+
+        @ParameterizedTest(name = "{0}")
+        @MethodSource("org.eclipse.jnosql.databases.qdrant.communication.QdrantNativeFunctionRejectionTest#references")
+        @DisplayName("A rejected predicate never becomes an unfiltered vector search and reaches no client")
+        void shouldNotSearchWithoutFilter(String name, CriteriaCondition condition) {
+            var search = mock(VectorSelectQuery.class);
+            when(search.name()).thenReturn("books");
+            when(search.vector()).thenReturn(DenseVector.of(new float[]{1f, 0f}));
+            when(search.limit()).thenReturn(5L);
+            when(search.condition()).thenReturn(Optional.of(condition));
+            var select = new DefaultSelectQuery(0, 0, "books", List.of(), List.of(), condition, false);
+            var count = new DefaultSelectQuery(0, 0, "books", List.of(), List.of(), condition, true);
+
+            assertSoftly(soft -> {
+                soft.assertThatThrownBy(() -> manager.search(search)).isInstanceOf(UnsupportedOperationException.class);
+                soft.assertThatThrownBy(() -> manager.select(select)).isInstanceOf(UnsupportedOperationException.class);
+                soft.assertThatThrownBy(() -> manager.count(count)).isInstanceOf(UnsupportedOperationException.class);
+                soft.assertThatThrownBy(() -> manager.delete(NativeFunctionQueries.delete("books", condition, List.of())))
+                        .isInstanceOf(UnsupportedOperationException.class);
+            });
+            verifyNoInteractions(client);
+        }
+
+        @ParameterizedTest(name = "{0}")
+        @MethodSource("org.eclipse.jnosql.databases.qdrant.communication.QdrantNativeFunctionRejectionTest#assignments")
+        @DisplayName("A calculated assignment is rejected before any client request")
+        void shouldRejectAssignments(String name, List<Element> sets) {
+            var query = NativeFunctionQueries.update("books", sets, CriteriaCondition.eq(Element.of("id", 1)));
+
+            assertSoftly(soft -> soft.assertThatThrownBy(() -> manager.update(query))
+                    .isInstanceOf(UnsupportedOperationException.class));
+            verifyNoInteractions(client);
+        }
+
     }
 }

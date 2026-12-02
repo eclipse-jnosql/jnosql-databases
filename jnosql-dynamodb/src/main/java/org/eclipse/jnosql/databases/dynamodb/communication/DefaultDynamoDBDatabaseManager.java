@@ -19,10 +19,12 @@ import org.eclipse.jnosql.communication.Settings;
 import org.eclipse.jnosql.communication.semistructured.CommunicationEntity;
 import org.eclipse.jnosql.communication.semistructured.DeleteQuery;
 import org.eclipse.jnosql.communication.semistructured.SelectQuery;
+import org.eclipse.jnosql.communication.semistructured.UpdateQuery;
 import software.amazon.awssdk.services.dynamodb.DynamoDbClient;
 import software.amazon.awssdk.services.dynamodb.model.AttributeDefinition;
 import software.amazon.awssdk.services.dynamodb.model.AttributeValue;
 import software.amazon.awssdk.services.dynamodb.model.AttributeValueUpdate;
+import software.amazon.awssdk.services.dynamodb.model.ConditionalCheckFailedException;
 import software.amazon.awssdk.services.dynamodb.model.CreateTableRequest;
 import software.amazon.awssdk.services.dynamodb.model.DeleteItemRequest;
 import software.amazon.awssdk.services.dynamodb.model.DescribeTableRequest;
@@ -52,6 +54,7 @@ import java.util.LinkedList;
 import java.util.List;
 import java.util.Map;
 import java.util.Objects;
+import java.util.Set;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.function.Supplier;
 import java.util.stream.Stream;
@@ -263,6 +266,49 @@ public class DefaultDynamoDBDatabaseManager implements DynamoDBDatabaseManager {
         return StreamSupport.stream(entities.spliterator(), false)
                 .map(this::update)
                 .toList();
+    }
+
+    /**
+     * Updates items. An update whose assignments are all ordinary values keeps the default behavior. An update with
+     * a calculated assignment is a single {@code UpdateItem} request with a {@code SET} expression that DynamoDB
+     * evaluates atomically, so the restriction must be an equality on every attribute of the primary key. The
+     * assignments and the restriction are validated before any request, and a missing item is left unchanged.
+     *
+     * @param query the update
+     * @return the updated entities
+     * @throws UnsupportedOperationException when an assignment or the restriction has no native equivalent
+     */
+    @Override
+    public Iterable<CommunicationEntity> update(UpdateQuery query) {
+        requireNonNull(query, "query is required");
+        if (!DynamoDBUpdateExpression.isCalculated(query.set())) {
+            return DynamoDBDatabaseManager.super.update(query);
+        }
+        var where = query.condition().orElseThrow(() -> new UnsupportedOperationException(
+                "A DynamoDB calculated update requires the primary key restriction"));
+        var key = DynamoDBUpdateExpression.key(where);
+        var keySchema = tables.computeIfAbsent(query.name(), this::getDescribeTableResponse).table().keySchema().stream()
+                .map(KeySchemaElement::attributeName).toList();
+        if (key.size() != keySchema.size() || !key.keySet().containsAll(keySchema)) {
+            throw new UnsupportedOperationException("A DynamoDB calculated update requires an equality on every "
+                    + "primary key attribute " + keySchema);
+        }
+        var update = DynamoDBUpdateExpression.of(query.set(), Set.copyOf(keySchema));
+        var names = new HashMap<>(update.names());
+        names.put("#key", keySchema.get(0));
+        try {
+            dynamoDbClient().updateItem(UpdateItemRequest.builder()
+                    .tableName(query.name())
+                    .key(key)
+                    .updateExpression(update.expression())
+                    .conditionExpression("attribute_exists(#key)")
+                    .expressionAttributeNames(names)
+                    .expressionAttributeValues(update.values().isEmpty() ? null : update.values())
+                    .build());
+        } catch (ConditionalCheckFailedException exception) {
+            // no item has the key, so the update matches nothing instead of creating an item
+        }
+        return select(query.toSelectQuery()).toList();
     }
 
     @Override

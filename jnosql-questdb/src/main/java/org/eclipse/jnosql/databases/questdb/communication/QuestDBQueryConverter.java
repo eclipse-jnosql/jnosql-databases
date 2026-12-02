@@ -13,13 +13,16 @@ package org.eclipse.jnosql.databases.questdb.communication;
 import jakarta.data.Sort;
 import org.eclipse.jnosql.communication.TypeReference;
 import org.eclipse.jnosql.communication.ValueUtil;
+import org.eclipse.jnosql.communication.driver.ReferenceTokens;
 import org.eclipse.jnosql.communication.semistructured.CriteriaCondition;
 import org.eclipse.jnosql.communication.semistructured.Element;
 import org.eclipse.jnosql.communication.semistructured.SelectQuery;
 import org.eclipse.jnosql.communication.semistructured.UpdateQuery;
 
 import java.util.ArrayList;
+import java.util.HashSet;
 import java.util.List;
+import java.util.Set;
 
 import static org.eclipse.jnosql.databases.questdb.communication.QuestDBEntityConverter.ID_FIELD;
 import static org.eclipse.jnosql.databases.questdb.communication.QuestDBEntityConverter.TIMESTAMP_COLUMN;
@@ -56,6 +59,7 @@ final class QuestDBQueryConverter {
         if (query.set().isEmpty()) {
             throw new IllegalArgumentException("QuestDB update requires at least one column");
         }
+        requireSafeAssignments(query.set());
         List<Object> parameters = new ArrayList<>();
         String assignments = query.set().stream()
                 .map(element -> assignment(element, parameters))
@@ -88,6 +92,11 @@ final class QuestDBQueryConverter {
         if (ID_FIELD.equals(element.name()) || TIMESTAMP_COLUMN.equalsIgnoreCase(element.name())) {
             throw new UnsupportedOperationException("QuestDB cannot update the designated timestamp");
         }
+        var calculated = ReferenceTokens.calculated(element.value());
+        if (calculated.isPresent()) {
+            return identifier(element.name()) + " = " + QuestDBNativeFunction.assignment(calculated.get(),
+                    QuestDBEntityConverter::identifier, value -> parameter("", value, parameters));
+        }
         Object value = ValueUtil.convert(element.value());
         if (value == null) {
             throw new UnsupportedOperationException(
@@ -97,8 +106,34 @@ final class QuestDBQueryConverter {
         return identifier(element.name()) + " = $" + parameters.size();
     }
 
+    // every assignment is validated before a statement exists, so a rejection never reaches the database
+    private static void requireSafeAssignments(List<Element> sets) {
+        Set<String> targets = new HashSet<>();
+        for (Element element : sets) {
+            if (!targets.add(element.name())) {
+                throw new UnsupportedOperationException("QuestDB update does not support assigning the column "
+                        + element.name() + " more than once");
+            }
+            if (ReferenceTokens.calculated(element.value()).isEmpty() && ReferenceTokens.contains(element.value())) {
+                throw new UnsupportedOperationException("QuestDB update does not support an attribute reference "
+                        + "inside a collection or a function used as a value");
+            }
+        }
+        for (Element element : sets) {
+            ReferenceTokens.calculated(element.value()).ifPresent(calculated -> {
+                for (String read : QuestDBNativeFunction.reads(calculated)) {
+                    if (!read.equals(element.name()) && targets.contains(read)) {
+                        throw new UnsupportedOperationException("QuestDB update does not support reading the column "
+                                + read + " that another assignment writes because the evaluation order is not "
+                                + "documented");
+                    }
+                }
+            });
+        }
+    }
+
     private static String condition(CriteriaCondition condition, List<Object> parameters) {
-        if (condition.isNative()) {
+        if (condition.isNative() || QuestDBNativeFunction.isReference(condition)) {
             return QuestDBNativeFunction.convert(condition, QuestDBEntityConverter::identifier,
                     value -> parameter("", value, parameters));
         }

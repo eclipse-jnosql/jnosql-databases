@@ -16,11 +16,13 @@ package org.eclipse.jnosql.databases.iotdb.communication;
 
 import jakarta.data.Sort;
 import org.eclipse.jnosql.communication.Condition;
+import org.eclipse.jnosql.communication.ReferenceToken;
 import org.eclipse.jnosql.communication.Value;
 import org.eclipse.jnosql.communication.function.FunctionArgument;
 import org.eclipse.jnosql.communication.function.NativeFunction;
 import org.eclipse.jnosql.communication.semistructured.CriteriaCondition;
 import org.eclipse.jnosql.communication.semistructured.CriteriaOperand;
+import org.eclipse.jnosql.communication.semistructured.NativeFunctionQueries;
 import org.eclipse.jnosql.communication.semistructured.DefaultSelectQuery;
 import org.eclipse.jnosql.communication.semistructured.Element;
 import org.eclipse.jnosql.communication.semistructured.SelectQuery;
@@ -31,6 +33,8 @@ import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.Arguments;
 import org.junit.jupiter.params.provider.MethodSource;
 
+import java.math.BigDecimal;
+import java.math.BigInteger;
 import java.time.Instant;
 import java.util.List;
 import java.util.stream.Stream;
@@ -231,6 +235,128 @@ class IoTDBNativeFunctionTest {
                 soft.assertThatThrownBy(() -> select(condition)).isInstanceOf(UnsupportedOperationException.class);
                 soft.assertThatThrownBy(() -> count(condition)).isInstanceOf(UnsupportedOperationException.class);
             });
+        }
+    }
+
+    private static CriteriaCondition compare(CriteriaOperand left, Condition condition, Object value) {
+        return CriteriaCondition.of(left, condition, constant(value));
+    }
+
+    static Stream<Arguments> scalar() {
+        var like = compare(fn("LIKE", attr("code"), value("ABC!_%"), value("!")), Condition.EQUALS, true);
+        return Stream.of(
+                Arguments.of("attribute comparison",
+                        CriteriaCondition.lt(Element.of("stock", ReferenceToken.of("minimumStock"))),
+                        "(\"stock\" < \"minimumStock\")"),
+                Arguments.of("MULTIPLY",
+                        compare(fn("MULTIPLY", attr("price"), attr("quantity")), Condition.GREATER_THAN, 1000),
+                        "((\"price\" * \"quantity\") > 1000)"),
+                Arguments.of("SUBTRACT nested in ABS",
+                        compare(fn("ABS", nested("SUBTRACT", attr("income"), attr("expenses"))),
+                                Condition.GREATER_THAN, 100),
+                        "(abs((\"income\" - \"expenses\")) > 100)"),
+                Arguments.of("ADD with a negative value is parenthesised",
+                        compare(fn("ADD", attr("a"), value(-5)), Condition.EQUALS, 3),
+                        "((\"a\" + (-5)) = 3)"),
+                Arguments.of("DIVIDE by a double",
+                        compare(fn("DIVIDE", attr("total"), value(2.5)), Condition.GREATER_THAN, 10),
+                        "((\"total\" / 2.5) > 10)"),
+                Arguments.of("NEGATE", compare(fn("NEGATE", attr("price")), Condition.LESSER_THAN, 0),
+                        "((-\"price\") < 0)"),
+                Arguments.of("POSITIVE", compare(fn("POSITIVE", attr("price")), Condition.LESSER_THAN, 0),
+                        "((\"price\" * 1) < 0)"),
+                Arguments.of("CONCAT is null when a stored operand is null",
+                        compare(fn("CONCAT", attr("firstName"), attr("lastName")), Condition.EQUALS, "Ota"),
+                        "(CASE WHEN \"firstName\" IS NOT NULL AND \"lastName\" IS NOT NULL THEN "
+                                + "concat(\"firstName\", \"lastName\") END = 'Ota')"),
+                Arguments.of("CONCAT with a value", compare(fn("CONCAT", attr("firstName"), value("x")),
+                        Condition.EQUALS, "Ota"),
+                        "(CASE WHEN \"firstName\" IS NOT NULL THEN concat(\"firstName\", 'x') END = 'Ota')"),
+                Arguments.of("LIKE ESCAPE", like, "(\"code\" LIKE 'ABC!_%' ESCAPE '!')"),
+                Arguments.of("NOT LIKE ESCAPE", like.negate(), "NOT ((\"code\" LIKE 'ABC!_%' ESCAPE '!'))"));
+    }
+
+    static Stream<Arguments> unsupportedScalar() {
+        return Stream.of(
+                Arguments.of("DIVIDE integers", compare(fn("DIVIDE", attr("a"), value(2)), Condition.EQUALS, 1)),
+                Arguments.of("DIVIDE by zero", compare(fn("DIVIDE", attr("a"), value(0.0)), Condition.EQUALS, 1)),
+                Arguments.of("DIVIDE by an attribute",
+                        compare(fn("DIVIDE", attr("a"), attr("b")), Condition.EQUALS, 1)),
+                Arguments.of("BigDecimal", compare(fn("MULTIPLY", attr("a"), value(new BigDecimal("1.5"))),
+                        Condition.EQUALS, 1)),
+                Arguments.of("BigInteger beyond a long", compare(fn("MULTIPLY", attr("a"),
+                        value(BigInteger.TWO.pow(70))), Condition.EQUALS, 1)),
+                Arguments.of("null operand", compare(fn("MULTIPLY", attr("a"), value(null)), Condition.EQUALS, 1)),
+                Arguments.of("temporal identifier in a calculation",
+                        compare(fn("ADD", attr("_id"), value(1)), Condition.EQUALS, 1)),
+                Arguments.of("temporal identifier as a reference",
+                        CriteriaCondition.lt(Element.of("_id", ReferenceToken.of("other")))),
+                Arguments.of("reference to the temporal identifier",
+                        CriteriaCondition.lt(Element.of("a", ReferenceToken.of("_id")))),
+                Arguments.of("LENGTH inside a calculation",
+                        compare(fn("ADD", nested("LENGTH", attr("name")), value(1)), Condition.EQUALS, 4)),
+                Arguments.of("LEFT inside a concatenation",
+                        compare(fn("CONCAT", nested("LEFT", attr("name"), value(2)), value("x")), Condition.EQUALS, "Ox")),
+                Arguments.of("LIKE ESCAPE false", compare(fn("LIKE", attr("a"), value("x"), value("!")),
+                        Condition.EQUALS, false)),
+                Arguments.of("LIKE ESCAPE with an attribute pattern",
+                        compare(fn("LIKE", attr("a"), attr("b"), value("!")), Condition.EQUALS, true)),
+                Arguments.of("LIKE ESCAPE with a null escape",
+                        compare(fn("LIKE", attr("a"), value("x"), value(null)), Condition.EQUALS, true)),
+                Arguments.of("LIKE ESCAPE on the right operand",
+                        eq(attrOperand("a"), fn("LIKE", attr("b"), value("x"), value("!")))));
+    }
+
+    @Nested
+    @DisplayName("Given scalar operations")
+    class ScalarOperations {
+
+        @ParameterizedTest(name = "{0}")
+        @MethodSource("org.eclipse.jnosql.databases.iotdb.communication.IoTDBNativeFunctionTest#scalar")
+        void shouldRender(String name, CriteriaCondition condition, String sql) {
+            assertThat(select(condition).statement()).isEqualTo("SELECT * FROM \"" + TABLE + "\" WHERE " + sql);
+        }
+
+        @ParameterizedTest(name = "{0}")
+        @MethodSource("org.eclipse.jnosql.databases.iotdb.communication.IoTDBNativeFunctionTest#unsupportedScalar")
+        void shouldRejectWithUnsupportedOperation(String name, CriteriaCondition condition) {
+            assertSoftly(soft -> {
+                soft.assertThatThrownBy(() -> select(condition)).isInstanceOf(UnsupportedOperationException.class);
+                soft.assertThatThrownBy(() -> count(condition)).isInstanceOf(UnsupportedOperationException.class);
+            });
+        }
+
+        @Test
+        @DisplayName("A malformed escape keeps the core validation contract")
+        void shouldRejectMalformedEscape() {
+            assertSoftly(soft -> {
+                soft.assertThatThrownBy(() -> select(compare(fn("LIKE", attr("a"), value("x!"), value("!")),
+                        Condition.EQUALS, true))).isInstanceOf(IllegalArgumentException.class);
+                soft.assertThatThrownBy(() -> select(compare(fn("LIKE", attr("a"), value("x"), value("ab")),
+                        Condition.EQUALS, true))).isInstanceOf(IllegalArgumentException.class);
+            });
+        }
+
+        @Test
+        @DisplayName("A calculation keeps the temporal restriction, ordering and limits")
+        void shouldKeepTemporalRestriction() {
+            var instant = Instant.parse("2026-01-01T00:00:00Z");
+            var condition = CriteriaCondition.and(CriteriaCondition.gte(Element.of("_id", instant)),
+                    compare(fn("MULTIPLY", attr("price"), attr("quantity")), Condition.GREATER_THAN, 1000));
+            var query = new DefaultSelectQuery(5, 2, TABLE, List.of(), List.of(Sort.desc("_id")), condition, false);
+
+            assertThat(IoTDBQueryConverter.convert(query)).contains("((\"price\" * \"quantity\") > 1000)")
+                    .contains("ORDER BY").contains("LIMIT 5");
+        }
+
+        @Test
+        @DisplayName("DELETE accepts only temporal comparisons, never an attribute reference")
+        void shouldRejectReferenceInDelete() {
+            var query = NativeFunctionQueries.delete(TABLE,
+                    CriteriaCondition.lt(Element.of("stock", ReferenceToken.of("minimumStock"))), List.of());
+
+            assertThatThrownBy(() -> IoTDBQueryConverter.delete(query))
+                    .isInstanceOf(UnsupportedOperationException.class);
         }
     }
 }

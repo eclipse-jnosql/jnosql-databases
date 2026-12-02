@@ -16,6 +16,7 @@ package org.eclipse.jnosql.databases.orientdb.communication;
 
 import org.eclipse.jnosql.communication.Condition;
 import org.eclipse.jnosql.communication.QueryException;
+import org.eclipse.jnosql.communication.ReferenceToken;
 import org.eclipse.jnosql.communication.Value;
 import org.eclipse.jnosql.communication.function.FunctionArgument;
 import org.eclipse.jnosql.communication.function.NativeFunction;
@@ -27,10 +28,15 @@ import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Nested;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.Arguments;
 import org.junit.jupiter.params.provider.CsvSource;
+import org.junit.jupiter.params.provider.MethodSource;
 import org.junit.jupiter.params.provider.ValueSource;
 
+import java.math.BigDecimal;
+import java.math.BigInteger;
 import java.util.List;
+import java.util.stream.Stream;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
@@ -371,6 +377,132 @@ class OrientNativeFunctionTest {
 
             assertThatThrownBy(() -> select(condition)).isInstanceOf(UnsupportedOperationException.class)
                     .hasMessageContaining("ABS");
+        }
+    }
+
+    @Nested
+    @DisplayName("Given scalar operations")
+    class ScalarOperations {
+
+        @Test
+        @DisplayName("Attribute comparison renders attribute paths and binds nothing")
+        void shouldCompareAttributes() {
+            var query = select(CriteriaCondition.lt(Element.of("stock", ReferenceToken.of("minimumStock"))));
+
+            assertSoftly(soft -> {
+                soft.assertThat(where(query)).isEqualTo("(stock < minimumStock AND stock IS NOT NULL AND minimumStock IS NOT NULL)");
+                soft.assertThat(query.params()).isEmpty();
+                soft.assertThat(query.ids()).isEmpty();
+            });
+        }
+
+        @Test
+        @DisplayName("A reference on the id never takes the id lookup")
+        void shouldRejectIdReference() {
+            var condition = CriteriaCondition.eq(Element.of("_id", ReferenceToken.of("other")));
+
+            assertThatThrownBy(() -> select(condition)).isInstanceOf(UnsupportedOperationException.class);
+        }
+
+        @Test
+        @DisplayName("MULTIPLY between attributes and values keeps the operand order and binds the values")
+        void shouldMultiply() {
+            var query = select(compare(function("MULTIPLY", attribute("price"), attribute("quantity")),
+                    Condition.GREATER_THAN, constant(1000)));
+
+            assertSoftly(soft -> {
+                soft.assertThat(where(query)).isEqualTo("((price * quantity) > ?)");
+                soft.assertThat(query.params()).containsExactly(1000);
+            });
+        }
+
+        @Test
+        @DisplayName("Nested arithmetic inside ABS keeps the operand order")
+        void shouldKeepNestedOrder() {
+            var inner = nested("MULTIPLY", attribute("income"), value(2));
+
+            var query = select(compare(function("ABS", inner), Condition.GREATER_THAN, constant(100)));
+
+            assertSoftly(soft -> {
+                soft.assertThat(where(query)).isEqualTo("(abs((income * ?)) > ?)");
+                soft.assertThat(query.params()).containsExactly(2, 100);
+            });
+        }
+
+        @Test
+        @DisplayName("DIVIDE is accepted with a Double operand")
+        void shouldDivide() {
+            var query = select(compare(function("DIVIDE", attribute("total"), value(2.5)), Condition.GREATER_THAN,
+                    constant(1)));
+
+            assertSoftly(soft -> {
+                soft.assertThat(where(query)).isEqualTo("((total / ?) > ?)");
+                soft.assertThat(query.params()).containsExactly(2.5, 1);
+            });
+        }
+
+        @Test
+        @DisplayName("NEGATE and POSITIVE multiply by a bound value")
+        void shouldTranslateUnary() {
+            var negate = select(compare(function("NEGATE", attribute("price")), Condition.LESSER_THAN, constant(0)));
+            var positive = select(compare(function("POSITIVE", attribute("price")), Condition.LESSER_THAN, constant(0)));
+
+            assertSoftly(soft -> {
+                soft.assertThat(where(negate)).isEqualTo("((price * ?) < ?)");
+                soft.assertThat(negate.params()).containsExactly(-1L, 0);
+                soft.assertThat(positive.params()).containsExactly(1L, 0);
+            });
+        }
+
+        @Test
+        @DisplayName("LIKE ESCAPE binds a regular expression for matches")
+        void shouldTranslateLikeEscape() {
+            var like = function("LIKE", attribute("code"), value("ABC!_%"), value("!"));
+
+            var query = select(compare(like, Condition.EQUALS, constant(true)));
+
+            assertSoftly(soft -> {
+                soft.assertThat(where(query)).isEqualTo("(code matches ?)");
+                soft.assertThat(query.params()).containsExactly("(?s)\\x{41}\\x{42}\\x{43}\\x{5f}.*");
+            });
+        }
+
+        static Stream<Arguments> rejected() {
+            return Stream.of(
+                    Arguments.of(compare(function("ADD", attribute("a"), value(1)), Condition.EQUALS, constant(1))),
+                    Arguments.of(compare(function("SUBTRACT", attribute("a"), value(1)), Condition.EQUALS, constant(1))),
+                    Arguments.of(compare(function("CONCAT", attribute("a"), value("x")), Condition.EQUALS, constant("x"))),
+                    Arguments.of(compare(function("DIVIDE", attribute("a"), value(2)), Condition.EQUALS, constant(1))),
+                    Arguments.of(compare(function("DIVIDE", attribute("a"), value(0.0)), Condition.EQUALS, constant(1))),
+                    Arguments.of(compare(function("DIVIDE", attribute("a"), attribute("b")), Condition.EQUALS, constant(1))),
+                    Arguments.of(compare(function("DIVIDE", attribute("a"), value(new BigDecimal("2.5"))),
+                            Condition.EQUALS, constant(1))),
+                    Arguments.of(compare(function("MULTIPLY", attribute("a"),
+                            value(new BigInteger("18446744073709551616"))), Condition.EQUALS, constant(1))),
+                    Arguments.of(compare(function("LIKE", attribute("a"), attribute("b"), value("!")), Condition.EQUALS,
+                            constant(true))),
+                    Arguments.of(compare(function("LIKE", attribute("a"), value("x"), value("!")), Condition.EQUALS,
+                            constant(false))),
+                    Arguments.of(compare(function("LIKE", attribute("a"), value("x"), value("!")),
+                            Condition.GREATER_THAN, constant(1))),
+                    Arguments.of(CriteriaCondition.in(Element.of("a", List.of(ReferenceToken.of("b"))))),
+                    Arguments.of(CriteriaCondition.like(Element.of("a", ReferenceToken.of("b")))));
+        }
+
+        @ParameterizedTest
+        @MethodSource("rejected")
+        @DisplayName("Unsupported scalar combinations are rejected before any SQL is produced")
+        void shouldRejectUnsupported(CriteriaCondition condition) {
+            assertThatThrownBy(() -> select(condition)).isInstanceOf(UnsupportedOperationException.class);
+        }
+
+        @Test
+        @DisplayName("A malformed escape is an invalid argument")
+        void shouldRejectMalformedEscape() {
+            var like = function("LIKE", attribute("a"), value("abc!"), value("!"));
+
+            assertThatThrownBy(() -> select(compare(like, Condition.EQUALS, constant(true))))
+                    .isInstanceOf(IllegalArgumentException.class);
         }
     }
 }

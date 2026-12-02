@@ -16,6 +16,8 @@
 
 package org.eclipse.jnosql.databases.solr.communication;
 
+import org.eclipse.jnosql.communication.driver.ReferenceTokens;
+import org.eclipse.jnosql.communication.semistructured.UpdateQuery;
 import jakarta.data.Sort;
 import org.apache.solr.client.solrj.request.SolrQuery;
 import org.apache.solr.client.solrj.request.SolrQuery.SortClause;
@@ -269,5 +271,15 @@ class DefaultSolrDocumentManager implements SolrDocumentManager {
             nativeQuery = nativeQuery.replace('@' + name, DocumentQueryConverter.escape(value));
         }
         return nativeQuery;
+    }
+
+    @Override
+    public Iterable<org.eclipse.jnosql.communication.semistructured.CommunicationEntity> update(UpdateQuery query) {
+        java.util.Objects.requireNonNull(query, "query is required");
+        if (query.set().stream().anyMatch(set -> ReferenceTokens.contains(set.value()))) {
+            throw new UnsupportedOperationException("Attribute references in assignments are not supported in the "
+                    + "Solr driver: an assignment cannot store an expression");
+        }
+        return SolrDocumentManager.super.update(query);
     }
 }

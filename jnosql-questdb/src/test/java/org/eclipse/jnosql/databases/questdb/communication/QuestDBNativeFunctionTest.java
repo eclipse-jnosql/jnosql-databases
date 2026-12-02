@@ -16,12 +16,14 @@ package org.eclipse.jnosql.databases.questdb.communication;
 
 import jakarta.data.Sort;
 import org.eclipse.jnosql.communication.Condition;
+import org.eclipse.jnosql.communication.ReferenceToken;
 import org.eclipse.jnosql.communication.Value;
 import org.eclipse.jnosql.communication.function.FunctionArgument;
 import org.eclipse.jnosql.communication.function.NativeFunction;
 import org.eclipse.jnosql.communication.semistructured.CriteriaCondition;
 import org.eclipse.jnosql.communication.semistructured.CriteriaOperand;
 import org.eclipse.jnosql.communication.semistructured.DefaultSelectQuery;
+import org.eclipse.jnosql.communication.semistructured.NativeFunctionQueries;
 import org.eclipse.jnosql.communication.semistructured.Element;
 import org.eclipse.jnosql.communication.semistructured.SelectQuery;
 import org.junit.jupiter.api.DisplayName;
@@ -31,6 +33,8 @@ import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.Arguments;
 import org.junit.jupiter.params.provider.MethodSource;
 
+import java.math.BigDecimal;
+import java.math.BigInteger;
 import java.time.Instant;
 import java.util.List;
 import java.util.stream.Stream;
@@ -264,6 +268,185 @@ class QuestDBNativeFunctionTest {
             var rendered = select(eq(fn("RIGHT", attr("name"), value(Long.MAX_VALUE)), constant("A")));
 
             assertThat(rendered.parameters().get(0)).isEqualTo(Integer.MAX_VALUE);
+        }
+    }
+
+    private static CriteriaCondition compare(CriteriaOperand left, Condition condition, Object value) {
+        return CriteriaCondition.of(left, condition, constant(value));
+    }
+
+    private static Element calculated(String column, String name, FunctionArgument... arguments) {
+        return Element.of(column, NativeFunction.of(name, arguments));
+    }
+
+    private static Rendered update(List<Element> sets, CriteriaCondition condition) {
+        var query = QuestDBQueryConverter.update(NativeFunctionQueries.update(TABLE, sets, condition));
+        return new Rendered(query.statement(), query.parameters());
+    }
+
+    static Stream<Arguments> scalar() {
+        return Stream.of(
+                Arguments.of("attribute comparison",
+                        CriteriaCondition.lt(Element.of("stock", ReferenceToken.of("minimumStock"))),
+                        "(\"stock\" < \"minimumStock\" AND \"stock\" IS NOT NULL AND \"minimumStock\" IS NOT NULL)", List.of()),
+                Arguments.of("MULTIPLY",
+                        compare(fn("MULTIPLY", attr("price"), attr("quantity")), Condition.GREATER_THAN, 1000),
+                        "((\"price\" * \"quantity\") > $1)", List.of(1000L)),
+                Arguments.of("SUBTRACT nested in ABS",
+                        compare(fn("ABS", nested("SUBTRACT", attr("income"), attr("expenses"))),
+                                Condition.GREATER_THAN, 100),
+                        "(abs((\"income\" - \"expenses\")) > $1)", List.of(100L)),
+                Arguments.of("ADD with a negative value", compare(fn("ADD", attr("a"), value(-5)),
+                        Condition.EQUALS, 3), "((\"a\" + $1) = $2)", List.of(-5L, 3L)),
+                Arguments.of("DIVIDE by a double",
+                        compare(fn("DIVIDE", attr("total"), value(2.5)), Condition.GREATER_THAN, 10),
+                        "((\"total\" / $1) > $2)", List.of(2.5, 10L)),
+                Arguments.of("NEGATE", compare(fn("NEGATE", attr("price")), Condition.LESSER_THAN, 0),
+                        "((-\"price\") < $1)", List.of(0L)),
+                Arguments.of("POSITIVE", compare(fn("POSITIVE", attr("price")), Condition.LESSER_THAN, 0),
+                        "((\"price\" * 1) < $1)", List.of(0L)),
+                Arguments.of("LENGTH in a calculation",
+                        compare(fn("ADD", nested("LENGTH", attr("name")), value(1)), Condition.EQUALS, 4),
+                        "((nullif(length(\"name\"), -1) + $1) = $2)", List.of(1L, 4L)),
+                Arguments.of("CONCAT is null when a stored operand is null",
+                        compare(fn("CONCAT", attr("firstName"), attr("lastName")), Condition.EQUALS, "Ota"),
+                        "(CASE WHEN \"firstName\" IS NOT NULL AND \"lastName\" IS NOT NULL THEN "
+                                + "concat(\"firstName\", \"lastName\") END = $1)", List.of("Ota")),
+                Arguments.of("CONCAT with a value", compare(fn("CONCAT", attr("firstName"), value("x")),
+                        Condition.EQUALS, "Ota"),
+                        "(CASE WHEN \"firstName\" IS NOT NULL THEN concat(\"firstName\", $1) END = $2)",
+                        List.of("x", "Ota")),
+                Arguments.of("an existing function inside a concatenation",
+                        compare(fn("CONCAT", nested("UPPER", attr("firstName")), value("x")), Condition.EQUALS, "OX"),
+                        "(CASE WHEN (upper(\"firstName\")) IS NOT NULL THEN concat(upper(\"firstName\"), $1) END = $2)",
+                        List.of("x", "OX")));
+    }
+
+    static Stream<Arguments> unsupportedScalar() {
+        return Stream.of(
+                Arguments.of("DIVIDE integers", compare(fn("DIVIDE", attr("a"), value(2)), Condition.EQUALS, 1)),
+                Arguments.of("DIVIDE by zero", compare(fn("DIVIDE", attr("a"), value(0.0)), Condition.EQUALS, 1)),
+                Arguments.of("DIVIDE by an attribute",
+                        compare(fn("DIVIDE", attr("a"), attr("b")), Condition.EQUALS, 1)),
+                Arguments.of("BigDecimal", compare(fn("MULTIPLY", attr("a"), value(new BigDecimal("1.5"))),
+                        Condition.EQUALS, 1)),
+                Arguments.of("BigInteger beyond a long", compare(fn("MULTIPLY", attr("a"),
+                        value(BigInteger.TWO.pow(70))), Condition.EQUALS, 1)),
+                Arguments.of("null operand", compare(fn("MULTIPLY", attr("a"), value(null)), Condition.EQUALS, 1)),
+                Arguments.of("temporal identifier in a calculation",
+                        compare(fn("ADD", attr("_id"), value(1)), Condition.EQUALS, 1)),
+                Arguments.of("temporal identifier as a reference",
+                        CriteriaCondition.lt(Element.of("_id", ReferenceToken.of("other")))),
+                Arguments.of("reference to the temporal identifier",
+                        CriteriaCondition.lt(Element.of("a", ReferenceToken.of("_id")))),
+                Arguments.of("LIKE ESCAPE", compare(fn("LIKE", attr("a"), value("x"), value("!")),
+                        Condition.EQUALS, true)),
+                Arguments.of("LIKE ESCAPE false", compare(fn("LIKE", attr("a"), value("x"), value("!")),
+                        Condition.EQUALS, false)),
+                Arguments.of("a stored length in LEFT", compare(fn("LEFT", attr("name"), attr("size")),
+                        Condition.EQUALS, "O")));
+    }
+
+    static Stream<Arguments> assignments() {
+        var where = CriteriaCondition.eq(Element.of("location", "Lisbon"));
+        return Stream.of(
+                Arguments.of("calculated arithmetic",
+                        List.of(calculated("value", "SUBTRACT", attr("value"), value(1))),
+                        "UPDATE \"sensor_reading\" SET \"value\" = (\"value\" - $1) WHERE \"location\" = $2",
+                        List.of(1L, "Lisbon")),
+                Arguments.of("existing function", List.of(calculated("name", "UPPER", attr("name"))),
+                        "UPDATE \"sensor_reading\" SET \"name\" = upper(\"name\") WHERE \"location\" = $1",
+                        List.of("Lisbon")),
+                Arguments.of("attribute reference", List.of(Element.of("a", ReferenceToken.of("b"))),
+                        "UPDATE \"sensor_reading\" SET \"a\" = \"b\" WHERE \"location\" = $1", List.of("Lisbon")),
+                Arguments.of("ordinary and calculated together",
+                        List.of(Element.of("label", "x"), calculated("value", "MULTIPLY", attr("value"), value(2))),
+                        "UPDATE \"sensor_reading\" SET \"label\" = $1, \"value\" = (\"value\" * $2) "
+                                + "WHERE \"location\" = $3", List.of("x", 2L, "Lisbon")),
+                Arguments.of("ordinary assignment stays bound", List.of(Element.of("value", 7)),
+                        "UPDATE \"sensor_reading\" SET \"value\" = $1 WHERE \"location\" = $2",
+                        List.of(7, "Lisbon")),
+                Arguments.of("calculated assignment with a native predicate", List.of(
+                        calculated("value", "ADD", attr("value"), value(1))),
+                        "UPDATE \"sensor_reading\" SET \"value\" = (\"value\" + $1) WHERE \"location\" = $2",
+                        List.of(1L, "Lisbon"))).map(arguments -> Arguments.of(
+                arguments.get()[0], arguments.get()[1], arguments.get()[2], arguments.get()[3], where));
+    }
+
+    static Stream<Arguments> unsupportedAssignments() {
+        return Stream.of(
+                Arguments.of("duplicate target", List.of(calculated("a", "ADD", attr("a"), value(1)),
+                        Element.of("a", 2))),
+                Arguments.of("swap between assignments", List.of(Element.of("a", ReferenceToken.of("b")),
+                        Element.of("b", ReferenceToken.of("a")))),
+                Arguments.of("reading another written column", List.of(calculated("a", "ADD", attr("b"), value(1)),
+                        Element.of("b", 3))),
+                Arguments.of("reference inside a collection", List.of(Element.of("tags",
+                        List.of(ReferenceToken.of("x"))))),
+                Arguments.of("LIKE assignment", List.of(calculated("a", "LIKE", attr("b"), value("x"), value("!")))),
+                Arguments.of("temporal identifier target", List.of(calculated("_id", "ADD", attr("a"), value(1)))),
+                Arguments.of("temporal identifier operand", List.of(calculated("a", "ADD", attr("_id"), value(1)))),
+                Arguments.of("integer division", List.of(calculated("a", "DIVIDE", attr("a"), value(2)))),
+                Arguments.of("a valid assignment next to an unsupported one", List.of(
+                        calculated("a", "ADD", attr("a"), value(1)),
+                        calculated("b", "SOUNDEX", attr("b")))));
+    }
+
+    @Nested
+    @DisplayName("Given scalar operations")
+    class ScalarOperations {
+
+        @ParameterizedTest(name = "{0}")
+        @MethodSource("org.eclipse.jnosql.databases.questdb.communication.QuestDBNativeFunctionTest#scalar")
+        void shouldRender(String name, CriteriaCondition condition, String sql, List<Object> parameters) {
+            var rendered = select(condition);
+
+            assertSoftly(soft -> {
+                soft.assertThat(rendered.statement()).isEqualTo("SELECT * FROM \"" + TABLE + "\" WHERE " + sql);
+                soft.assertThat(rendered.parameters()).isEqualTo(parameters);
+            });
+        }
+
+        @ParameterizedTest(name = "{0}")
+        @MethodSource("org.eclipse.jnosql.databases.questdb.communication.QuestDBNativeFunctionTest#unsupportedScalar")
+        void shouldRejectWithUnsupportedOperation(String name, CriteriaCondition condition) {
+            assertSoftly(soft -> {
+                soft.assertThatThrownBy(() -> select(condition)).isInstanceOf(UnsupportedOperationException.class);
+                soft.assertThatThrownBy(() -> count(condition)).isInstanceOf(UnsupportedOperationException.class);
+            });
+        }
+
+        @Test
+        @DisplayName("A calculation keeps the temporal restriction, ordering and limits")
+        void shouldKeepTemporalRestriction() {
+            var instant = Instant.parse("2026-01-01T00:00:00Z");
+            var condition = CriteriaCondition.and(CriteriaCondition.gte(Element.of("_id", instant)),
+                    compare(fn("MULTIPLY", attr("price"), attr("quantity")), Condition.GREATER_THAN, 1000));
+            var rendered = QuestDBQueryConverter.convert(new DefaultSelectQuery(5, 2, TABLE, List.of(),
+                    List.of(Sort.desc("_id")), condition, false));
+
+            assertThat(rendered.statement()).startsWith("SELECT * FROM \"sensor_reading\" WHERE "
+                            + "(\"timestamp\" >= $1 AND ((\"price\" * \"quantity\") > $2)) ORDER BY \"timestamp\" DESC")
+                    .contains("LIMIT");
+        }
+
+        @ParameterizedTest(name = "{0}")
+        @MethodSource("org.eclipse.jnosql.databases.questdb.communication.QuestDBNativeFunctionTest#assignments")
+        void shouldRenderAssignments(String name, List<Element> sets, String sql, List<Object> parameters,
+                                     CriteriaCondition where) {
+            var rendered = update(sets, where);
+
+            assertSoftly(soft -> {
+                soft.assertThat(rendered.statement()).isEqualTo(sql);
+                soft.assertThat(rendered.parameters()).isEqualTo(parameters);
+            });
+        }
+
+        @ParameterizedTest(name = "{0}")
+        @MethodSource("org.eclipse.jnosql.databases.questdb.communication.QuestDBNativeFunctionTest#unsupportedAssignments")
+        void shouldRejectAssignments(String name, List<Element> sets) {
+            assertThatThrownBy(() -> update(sets, CriteriaCondition.eq(Element.of("location", "Lisbon"))))
+                    .isInstanceOf(UnsupportedOperationException.class);
         }
     }
 }

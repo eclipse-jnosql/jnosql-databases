@@ -16,15 +16,21 @@ package org.eclipse.jnosql.databases.couchbase.communication;
 
 import com.couchbase.client.java.json.JsonObject;
 import org.eclipse.jnosql.communication.Condition;
+import org.eclipse.jnosql.communication.ReferenceToken;
 import org.eclipse.jnosql.communication.ValueUtil;
+import org.eclipse.jnosql.communication.driver.LikeEscape;
+import org.eclipse.jnosql.communication.driver.ReferenceTokens;
 import org.eclipse.jnosql.communication.function.ArgumentType;
 import org.eclipse.jnosql.communication.function.FunctionArgument;
+import org.eclipse.jnosql.communication.function.FunctionSignature;
 import org.eclipse.jnosql.communication.function.NativeFunction;
 import org.eclipse.jnosql.communication.function.ResultType;
+import org.eclipse.jnosql.communication.function.ScalarOperation;
 import org.eclipse.jnosql.communication.function.StandardFunction;
 import org.eclipse.jnosql.communication.semistructured.CriteriaCondition;
 import org.eclipse.jnosql.communication.semistructured.CriteriaOperand;
 
+import java.math.BigDecimal;
 import java.math.BigInteger;
 import java.util.List;
 import java.util.Locale;
@@ -44,6 +50,18 @@ import java.util.Arrays;
  *     <li>{@code ABS} does not report an overflow ({@code ABS(Long.MIN_VALUE)} is not rejected);</li>
  *     <li>{@code LOWER} and {@code UPPER} use the SQL++ case mapping, which is simple (one character to one
  *     character): {@code UPPER('ß')} stays {@code 'ß'}.</li>
+ * </ul>
+ * The scalar operations reuse the same translation:
+ * <ul>
+ *     <li>an attribute-to-attribute comparison ({@link ReferenceToken}) is a quoted identifier, never a parameter;</li>
+ *     <li>{@code ADD}, {@code SUBTRACT}, {@code MULTIPLY}, {@code NEGATE} and {@code POSITIVE} are parenthesized
+ *     infix expressions. SQL++ returns null for a non-numeric operand instead of failing, and numbers are IEEE
+ *     doubles, so integer values beyond 2^53 and decimals that are not exact doubles are rejected;</li>
+ *     <li>{@code DIVIDE} is only accepted with a fractional ({@code Double} or {@code BigDecimal}) operand and a
+ *     non-zero divisor value, because SQL++ divides integers as doubles and returns null when dividing by
+ *     zero;</li>
+ *     <li>{@code CONCAT} is {@code ||};</li>
+ *     <li>{@code LIKE ... ESCAPE} binds the pattern and inlines the escape character, which must be values.</li>
  * </ul>
  */
 final class N1QLNativeFunction {
@@ -71,6 +89,43 @@ final class N1QLNativeFunction {
         return new N1QLNativeFunction(alias, params).predicate(condition);
     }
 
+    /**
+     * Checks whether an ordinary predicate compares an attribute with another attribute.
+     *
+     * @param condition the condition
+     * @return {@code true} when the value of the predicate has a {@link ReferenceToken}
+     */
+    static boolean isReference(CriteriaCondition condition) {
+        return switch (condition.condition()) {
+            case AND, OR, NOT, IGNORE_CASE -> false;
+            default -> !condition.isNative() && ReferenceTokens.contains(condition.element().value());
+        };
+    }
+
+    /**
+     * Lists the stored attributes read by a calculated assignment.
+     *
+     * @param content a {@link NativeFunction} or a {@link ReferenceToken}
+     * @return the attribute paths
+     */
+    static List<String> referencedAttributes(Object content) {
+        if (content instanceof ReferenceToken reference) {
+            return List.of(reference.value());
+        }
+        if (content instanceof NativeFunction function) {
+            return function.arguments().stream().flatMap(argument -> {
+                if (argument instanceof FunctionArgument.AttributePath path) {
+                    return java.util.stream.Stream.of(path.path());
+                }
+                if (argument instanceof FunctionArgument.NativeArgument nested) {
+                    return referencedAttributes(nested.function()).stream();
+                }
+                return java.util.stream.Stream.<String>empty();
+            }).toList();
+        }
+        return List.of();
+    }
+
     private String predicate(CriteriaCondition condition) {
         var left = condition.leftOperand();
         var right = condition.rightOperand();
@@ -90,6 +145,14 @@ final class N1QLNativeFunction {
     }
 
     private String equality(CriteriaOperand left, CriteriaOperand right) {
+        if (left instanceof CriteriaOperand.Function function
+                && ScalarOperation.find(function.function().name()).filter(ScalarOperation.LIKE::equals).isPresent()) {
+            if (right instanceof CriteriaOperand.Constant constant && Boolean.TRUE.equals(constant.value().get())) {
+                return function(function.function(), 0);
+            }
+            throw new UnsupportedOperationException("The " + DATABASE + " driver only supports LIKE ESCAPE as a "
+                    + "predicate that must be true");
+        }
         if (isNull(right)) {
             return expression(left) + " IS NOT VALUED";
         }
@@ -106,7 +169,7 @@ final class N1QLNativeFunction {
 
     private String like(CriteriaOperand left, CriteriaOperand right) {
         if (left instanceof CriteriaOperand.Function function
-                && StandardFunction.find(function.function().name()).map(StandardFunction::result)
+                && function.function().signature().map(FunctionSignature::result)
                 .filter(result -> result != ResultType.STRING).isPresent()) {
             throw new UnsupportedOperationException("The " + DATABASE + " driver does not support LIKE on the "
                     + "numeric result of native " + function.function().name());
@@ -131,6 +194,10 @@ final class N1QLNativeFunction {
 
     private CriteriaOperand.Constant constant(CriteriaOperand operand, String predicate) {
         if (operand instanceof CriteriaOperand.Constant constant) {
+            if (ReferenceTokens.contains(constant.value())) {
+                throw new UnsupportedOperationException("The " + DATABASE + " driver does not support " + predicate
+                        + " with an attribute reference");
+            }
             return constant;
         }
         throw new UnsupportedOperationException("The " + DATABASE + " driver does not support " + predicate
@@ -146,19 +213,69 @@ final class N1QLNativeFunction {
             return attribute(attribute.name());
         }
         if (operand instanceof CriteriaOperand.Constant constant) {
-            return parameter(ValueUtil.convert(constant.value()));
+            return constantExpression(constant);
         }
-        if (operand instanceof CriteriaOperand.Function function) {
-            return function(function.function(), 0);
+        var function = (CriteriaOperand.Function) operand;
+        return value(function);
+    }
+
+    private String value(CriteriaOperand.Function operand) {
+        if (ScalarOperation.find(operand.function().name()).filter(ScalarOperation.LIKE::equals).isPresent()) {
+            throw new UnsupportedOperationException("The " + DATABASE + " driver only supports LIKE ESCAPE as a "
+                    + "predicate that must be true");
         }
-        throw new IllegalStateException("Unexpected " + operand);
+        return function(operand.function(), 0);
+    }
+
+    private String constantExpression(CriteriaOperand.Constant constant) {
+        var calculated = ReferenceTokens.calculated(constant.value());
+        if (calculated.isPresent() && calculated.get() instanceof ReferenceToken reference) {
+            return attribute(reference.value());
+        }
+        if (ReferenceTokens.contains(constant.value())) {
+            throw new UnsupportedOperationException("The " + DATABASE + " driver does not support an attribute "
+                    + "reference inside a collection");
+        }
+        return parameter(ValueUtil.convert(constant.value()));
+    }
+
+    /**
+     * Translates the content of a calculated assignment.
+     *
+     * @param content a {@link NativeFunction} or a {@link ReferenceToken}
+     * @return the SQL++ expression
+     * @throws UnsupportedOperationException when the content cannot be translated
+     */
+    String calculated(Object content) {
+        if (content instanceof ReferenceToken reference) {
+            return attribute(reference.value());
+        }
+        if (content instanceof NativeFunction function) {
+            return function(function, 0);
+        }
+        throw new UnsupportedOperationException("The " + DATABASE
+                    + " driver cannot translate the assignment " + content);
+    }
+
+    /**
+     * Creates a translator for assignments.
+     *
+     * @param alias  the alias used to qualify attributes
+     * @param params the named parameters that receive the constants
+     * @return the translator
+     */
+    static N1QLNativeFunction of(String alias, JsonObject params) {
+        return new N1QLNativeFunction(alias, params);
     }
 
     private String function(NativeFunction function, int depth) {
-        var standard = StandardFunction.find(function.name()).orElseThrow(() -> new UnsupportedOperationException(
+        var signature = function.signature().orElseThrow(() -> new UnsupportedOperationException(
                 "The " + DATABASE + " driver does not support the native function " + function.name()));
+        if (signature instanceof ScalarOperation operation) {
+            requireDivision(operation, function.arguments());
+        }
         var arguments = function.arguments();
-        var types = standard.parameters();
+        var types = signature.parameters();
         var rendered = new String[arguments.size()];
         boolean nullResult = false;
         for (int index = 0; index < rendered.length; index++) {
@@ -166,13 +283,20 @@ final class N1QLNativeFunction {
             if (isNullConstant(argument)) {
                 nullResult = true;
             }
-            rendered[index] = argument(standard, index, types.get(index), argument, depth);
+            rendered[index] = signature == ScalarOperation.LIKE && index > 0 ? null
+                    : argument(signature, index, types.get(index), argument, depth);
+        }
+        if (signature == ScalarOperation.LIKE) {
+            return likeEscape(rendered[0], arguments, nullResult);
         }
         if (nullResult) {
             return "NULL";
         }
         var text = rendered[0];
-        return switch (standard) {
+        if (signature instanceof ScalarOperation operation) {
+            return scalar(operation, rendered);
+        }
+        return switch ((StandardFunction) signature) {
             case ABS -> "ABS(" + text + ")";
             case LOWER -> "LOWER(" + text + ")";
             case UPPER -> "UPPER(" + text + ")";
@@ -187,6 +311,84 @@ final class N1QLNativeFunction {
                         + ") - " + bytes + "), '') END";
             }
         };
+    }
+
+    private static String scalar(ScalarOperation operation, String[] rendered) {
+        return switch (operation) {
+            case ADD -> "(" + rendered[0] + " + " + rendered[1] + ")";
+            case SUBTRACT -> "(" + rendered[0] + " - " + rendered[1] + ")";
+            case MULTIPLY -> "(" + rendered[0] + " * " + rendered[1] + ")";
+            case DIVIDE -> "(" + rendered[0] + " / " + rendered[1] + ")";
+            case NEGATE -> "(-" + rendered[0] + ")";
+            case POSITIVE -> "(" + rendered[0] + " * 1)";
+            case CONCAT -> "(" + rendered[0] + " || " + rendered[1] + ")";
+            case LIKE -> throw new UnsupportedOperationException("LIKE is translated with its escape character");
+        };
+    }
+
+    private String likeEscape(String input, List<FunctionArgument> arguments, boolean nullResult) {
+        var pattern = value(arguments.get(1));
+        var escape = value(arguments.get(2));
+        if (arguments.get(1) instanceof FunctionArgument.AttributePath
+                || arguments.get(1) instanceof FunctionArgument.NativeArgument
+                || arguments.get(2) instanceof FunctionArgument.AttributePath
+                || arguments.get(2) instanceof FunctionArgument.NativeArgument) {
+            throw new UnsupportedOperationException("The " + DATABASE + " driver only supports LIKE ESCAPE with a "
+                    + "pattern and an escape that are values");
+        }
+        if (nullResult) {
+            return "NULL";
+        }
+        if (!(pattern instanceof String text) || !(escape instanceof String escapeText)) {
+            throw new IllegalArgumentException("Invalid argument type for LIKE: the pattern and the escape must be strings");
+        }
+        LikeEscape.requireEscape(escapeText);
+        LikeEscape.tokenize(text, escapeText);
+        var literal = "'" + escapeText.replace("\\", "\\\\").replace("'", "''") + "'";
+        return input + " LIKE " + parameter(text) + " ESCAPE " + literal;
+    }
+
+    private static Object value(FunctionArgument argument) {
+        if (argument instanceof FunctionArgument.Literal literal) {
+            return literal.value();
+        }
+        if (argument instanceof FunctionArgument.ValueArgument value) {
+            return value.value().get();
+        }
+        if (argument instanceof FunctionArgument.EvaluableArgument nested) {
+            return nested.function().get();
+        }
+        return null;
+    }
+
+    // SQL++ divides integers as doubles and returns null for a zero divisor, unlike the shared contract
+    private static void requireDivision(ScalarOperation operation, List<FunctionArgument> arguments) {
+        if (operation != ScalarOperation.DIVIDE) {
+            return;
+        }
+        var divisor = value(arguments.get(1));
+        if (!(divisor instanceof Number number) || isZero(number)) {
+            throw new UnsupportedOperationException("The " + DATABASE + " driver only supports DIVIDE by a non-zero "
+                    + "value");
+        }
+        if (!isFractional(arguments.get(0)) && !isFractional(arguments.get(1))) {
+            throw new UnsupportedOperationException("The " + DATABASE + " driver only supports DIVIDE when an "
+                    + "operand is a Double or BigDecimal value, because SQL++ does not truncate integers");
+        }
+    }
+
+    private static boolean isZero(Number number) {
+        return number instanceof BigDecimal decimal ? decimal.signum() == 0 : number.doubleValue() == 0D;
+    }
+
+    private static boolean isFractional(FunctionArgument argument) {
+        if (argument instanceof FunctionArgument.NativeArgument nested) {
+            return ScalarOperation.find(nested.function().name())
+                    .filter(operation -> operation != ScalarOperation.CONCAT && operation != ScalarOperation.LIKE)
+                    .isPresent() && nested.function().arguments().stream().anyMatch(N1QLNativeFunction::isFractional);
+        }
+        var value = value(argument);
+        return value instanceof Double || value instanceof BigDecimal;
     }
 
     // SUBSTR works on UTF-8 bytes: the number of bytes used by the first code points is what is cut
@@ -210,7 +412,7 @@ final class N1QLNativeFunction {
         return false;
     }
 
-    private String argument(StandardFunction function, int index, ArgumentType type,
+    private String argument(FunctionSignature function, int index, ArgumentType type,
                             FunctionArgument argument, int depth) {
         if (argument instanceof FunctionArgument.AttributePath path) {
             if (type == ArgumentType.INTEGER) {
@@ -246,13 +448,13 @@ final class N1QLNativeFunction {
         throw new IllegalStateException("Unexpected " + argument);
     }
 
-    private static UnsupportedOperationException unsupportedLength(StandardFunction function) {
+    private static UnsupportedOperationException unsupportedLength(FunctionSignature function) {
         return new UnsupportedOperationException("The " + DATABASE + " driver does not support native "
                 + function.name() + " with a length that depends on a stored attribute: only a value or LENGTH is "
                 + "accepted because a negative length cannot be rejected by the database");
     }
 
-    private String constant(StandardFunction function, int index, ArgumentType type, Object value) {
+    private String constant(FunctionSignature function, int index, ArgumentType type, Object value) {
         if (value != null && !type.accepts(value)) {
             throw new IllegalArgumentException("Invalid argument type for " + function.name() + " at position "
                     + (index + 1) + ": expected " + type + " but found " + value.getClass().getName());
@@ -260,10 +462,13 @@ final class N1QLNativeFunction {
         if (type == ArgumentType.INTEGER && value != null) {
             return parameter(length(function, value));
         }
+        if (type == ArgumentType.NUMERIC && function instanceof ScalarOperation && value != null) {
+            return parameter(numeric(value));
+        }
         return parameter(value);
     }
 
-    private static int length(StandardFunction function, Object value) {
+    private static int length(FunctionSignature function, Object value) {
         if (value instanceof BigInteger big) {
             if (big.signum() < 0) {
                 throw negative(function, value);
@@ -277,9 +482,33 @@ final class N1QLNativeFunction {
         return number > Integer.MAX_VALUE ? Integer.MAX_VALUE : (int) number;
     }
 
-    private static IllegalArgumentException negative(StandardFunction function, Object value) {
+    private static IllegalArgumentException negative(FunctionSignature function, Object value) {
         return new IllegalArgumentException("Invalid argument value for " + function.name()
                 + " at position 2: the length must not be negative but was " + value);
+    }
+
+    // Couchbase numbers are IEEE doubles: a value that would lose precision is rejected
+    private static Object numeric(Object value) {
+        if (value instanceof BigInteger big) {
+            if (big.abs().bitLength() > 53) {
+                throw new UnsupportedOperationException("The " + DATABASE + " driver does not support the integer "
+                        + value + " because it is not exactly representable as a double");
+            }
+            return big.longValue();
+        }
+        if (value instanceof Long number && Math.abs(number) > (1L << 53)) {
+            throw new UnsupportedOperationException("The " + DATABASE + " driver does not support the integer "
+                    + value + " because it is not exactly representable as a double");
+        }
+        if (value instanceof BigDecimal decimal) {
+            var number = decimal.doubleValue();
+            if (Double.isInfinite(number) || new BigDecimal(number).compareTo(decimal) != 0) {
+                throw new UnsupportedOperationException("The " + DATABASE + " driver does not support the decimal "
+                        + value + " because it is not exactly representable as a double");
+            }
+            return number;
+        }
+        return value;
     }
 
     private String attribute(String name) {
