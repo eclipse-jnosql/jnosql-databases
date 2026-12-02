@@ -17,6 +17,7 @@ package org.eclipse.jnosql.databases.oracle.communication;
 import oracle.nosql.driver.values.FieldValue;
 import org.eclipse.jnosql.communication.Condition;
 import org.eclipse.jnosql.communication.QueryException;
+import org.eclipse.jnosql.communication.ReferenceToken;
 import org.eclipse.jnosql.communication.Value;
 import org.eclipse.jnosql.communication.function.FunctionArgument;
 import org.eclipse.jnosql.communication.function.NativeFunction;
@@ -29,13 +30,16 @@ import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Nested;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.Arguments;
 import org.junit.jupiter.params.provider.CsvSource;
+import org.junit.jupiter.params.provider.MethodSource;
 import org.junit.jupiter.params.provider.ValueSource;
 
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Locale;
 import java.util.regex.Pattern;
+import java.util.stream.Stream;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
@@ -728,6 +732,190 @@ class OracleNativeFunctionTest {
             var condition = compare(function("UPPER", attribute("a` OR 1=1 --")), Condition.EQUALS, constant("x"));
 
             assertThatThrownBy(() -> sql(condition)).isInstanceOf(IllegalArgumentException.class);
+        }
+    }
+
+    @Nested
+    @DisplayName("Given scalar operations")
+    class ScalarOperations {
+
+        private static CriteriaOperand reference(String name) {
+            return constant(ReferenceToken.of(name));
+        }
+
+        static Stream<Arguments> arithmetic() {
+            var price = attribute("price");
+            var quantity = attribute("quantity");
+            return Stream.of(
+                    Arguments.of("ADD", "(" + guardNumber("price") + " + " + guardNumber("quantity") + ")"),
+                    Arguments.of("SUBTRACT", "(" + guardNumber("price") + " - " + guardNumber("quantity") + ")"),
+                    Arguments.of("MULTIPLY", "(" + guardNumber("price") + " * " + guardNumber("quantity") + ")"),
+                    Arguments.of("DIVIDE", "(" + guardNumber("price") + " / " + guardNumber("quantity") + ")"));
+        }
+
+        private static String guardNumber(String field) {
+            var path = "entities.content." + field;
+            return "CASE WHEN " + path + " IS OF TYPE (ONLY INTEGER, ONLY LONG, ONLY FLOAT, ONLY DOUBLE, ONLY NUMBER) THEN "
+                    + path + " ELSE null END";
+        }
+
+        @ParameterizedTest(name = "{0}")
+        @MethodSource("arithmetic")
+        @DisplayName("Binary arithmetic between attributes is parenthesized and guarded")
+        void shouldTranslateArithmetic(String operation, String expected) {
+            var condition = compare(function(operation, attribute("price"), attribute("quantity")), Condition.GREATER_THAN,
+                    constant(1000));
+            var params = new ArrayList<FieldValue>();
+
+            var text = sql(condition, params);
+
+            assertSoftly(soft -> {
+                soft.assertThat(text).contains(expected).endsWith("> ?)");
+                soft.assertThat(params).hasSize(1);
+            });
+        }
+
+        @Test
+        @DisplayName("Attribute comparison renders an attribute path and binds nothing")
+        void shouldCompareAttributes() {
+            var params = new ArrayList<FieldValue>();
+
+            var text = sql(CriteriaCondition.lt(Element.of("stock", ReferenceToken.of("minimumStock"))), params);
+
+            assertSoftly(soft -> {
+                soft.assertThat(text).isEqualTo("(entities.content.stock < entities.content.minimumStock)");
+                soft.assertThat(params).isEmpty();
+            });
+        }
+
+        @Test
+        @DisplayName("A reference is never consumed as a string literal")
+        void shouldNotBindReferenceAsLiteral() {
+            var params = new ArrayList<FieldValue>();
+
+            sql(CriteriaCondition.eq(Element.of("stock", ReferenceToken.of("minimumStock"))), params);
+
+            assertThat(params).isEmpty();
+        }
+
+        @Test
+        @DisplayName("Nested arithmetic inside ABS keeps the operand order")
+        void shouldKeepNestedOrder() {
+            var inner = nested("SUBTRACT", attribute("income"), attribute("expenses"));
+            var condition = compare(function("ABS", inner), Condition.GREATER_THAN, constant(100));
+
+            var text = sql(condition);
+
+            assertThat(text).startsWith("(abs((" + guardNumber("income") + " - " + guardNumber("expenses") + ")) > ?");
+        }
+
+        @Test
+        @DisplayName("Evaluated values are bound as ordinary numbers")
+        void shouldBindEvaluatedValue() {
+            var params = new ArrayList<FieldValue>();
+            var condition = compare(function("MULTIPLY", attribute("price"), value(3)), Condition.EQUALS, constant(9));
+
+            var text = sql(condition, params);
+
+            assertSoftly(soft -> {
+                soft.assertThat(text).contains(" * ?");
+                soft.assertThat(params).hasSize(2);
+                soft.assertThat(params.get(0).getLong()).isEqualTo(3L);
+            });
+        }
+
+        @Test
+        @DisplayName("NEGATE and POSITIVE render unary expressions")
+        void shouldTranslateUnary() {
+            var negate = sql(compare(function("NEGATE", attribute("price")), Condition.LESSER_THAN, constant(0)));
+            var positive = sql(compare(function("POSITIVE", attribute("price")), Condition.LESSER_THAN, constant(0)));
+
+            assertSoftly(soft -> {
+                soft.assertThat(negate).startsWith("((-" + guardNumber("price") + ")");
+                soft.assertThat(positive).startsWith("((" + guardNumber("price") + " * 1)");
+            });
+        }
+
+        @Test
+        @DisplayName("CONCAT guards stored strings and skips the guard for values")
+        void shouldTranslateConcat() {
+            var inner = nested("CONCAT", attribute("firstName"), value(" "));
+            var condition = compare(function("CONCAT", inner, attribute("lastName")), Condition.EQUALS, constant("Ota S"));
+            var params = new ArrayList<FieldValue>();
+
+            var text = sql(condition, params);
+
+            assertSoftly(soft -> {
+                soft.assertThat(text).contains("concat(").contains("entities.content.firstName" + STRING_GUARD)
+                        .contains("entities.content.lastName" + STRING_GUARD);
+                soft.assertThat(values(params)).containsExactly(" ", "Ota S");
+            });
+        }
+
+        @Test
+        @DisplayName("LIKE ESCAPE binds a regular expression with the escape applied")
+        void shouldTranslateLikeEscape() {
+            var like = function("LIKE", attribute("code"), value("ABC!_%"), value("!"));
+            var params = new ArrayList<FieldValue>();
+
+            var text = sql(compare(like, Condition.EQUALS, constant(true)), params);
+
+            assertSoftly(soft -> {
+                soft.assertThat(text).contains("regex_like(");
+                soft.assertThat(values(params)).containsExactly("(?s)\\x{41}\\x{42}\\x{43}\\x{5f}.*");
+            });
+        }
+
+        @Test
+        @DisplayName("NOT LIKE ESCAPE is negated by the builder")
+        void shouldNegateLikeEscape() {
+            var like = compare(function("LIKE", attribute("code"), value("A%"), value("!")), Condition.EQUALS, constant(true));
+
+            var query = select(like.negate());
+
+            assertThat(text(query)).contains(" NOT ").contains("regex_like(");
+        }
+
+        @Test
+        @DisplayName("A reference condition is routed to the native translator, not the id lookup")
+        void shouldNotUseIdFastPath() {
+            var condition = CriteriaCondition.eq(Element.of("_id", ReferenceToken.of("other")));
+
+            assertThatThrownBy(() -> select(condition)).isInstanceOf(UnsupportedOperationException.class)
+                    .hasMessageContaining("_id");
+        }
+
+        static Stream<Arguments> rejected() {
+            return Stream.of(
+                    Arguments.of(compare(function("DIVIDE", attribute("a"), value(0)), Condition.EQUALS, constant(1))),
+                    Arguments.of(compare(function("DIVIDE", attribute("a"), value(0.0)), Condition.EQUALS, constant(1))),
+                    Arguments.of(compare(function("ADD", attribute("a"), value(new java.math.BigInteger("18446744073709551616"))),
+                            Condition.EQUALS, constant(1))),
+                    Arguments.of(compare(function("LIKE", attribute("a"), attribute("b"), value("!")), Condition.EQUALS,
+                            constant(true))),
+                    Arguments.of(compare(function("LIKE", attribute("a"), value("x"), value("!")), Condition.EQUALS,
+                            constant(false))),
+                    Arguments.of(compare(function("LIKE", attribute("a"), value("x"), value("!")), Condition.GREATER_THAN,
+                            constant(1))),
+                    Arguments.of(CriteriaCondition.in(Element.of("a", List.of(ReferenceToken.of("b"))))),
+                    Arguments.of(CriteriaCondition.between(Element.of("a", List.of(ReferenceToken.of("b"), 1)))),
+                    Arguments.of(CriteriaCondition.like(Element.of("a", ReferenceToken.of("b")))));
+        }
+
+        @ParameterizedTest
+        @MethodSource("rejected")
+        @DisplayName("Unsupported scalar combinations are rejected before any SQL is produced")
+        void shouldRejectUnsupported(CriteriaCondition condition) {
+            assertThatThrownBy(() -> select(condition)).isInstanceOf(UnsupportedOperationException.class);
+        }
+
+        @Test
+        @DisplayName("A malformed escape is an invalid argument")
+        void shouldRejectMalformedEscape() {
+            var like = function("LIKE", attribute("a"), value("abc!"), value("!"));
+
+            assertThatThrownBy(() -> sql(compare(like, Condition.EQUALS, constant(true))))
+                    .isInstanceOf(IllegalArgumentException.class);
         }
     }
 }
