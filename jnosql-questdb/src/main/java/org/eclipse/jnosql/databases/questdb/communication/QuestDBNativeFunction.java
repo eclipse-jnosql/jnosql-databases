@@ -99,12 +99,14 @@ final class QuestDBNativeFunction {
     static String assignment(Object calculated, Function<String, String> identifier,
                              Function<Object, String> binder) {
         var translator = new QuestDBNativeFunction(identifier, binder);
-        return switch (calculated) {
-            case ReferenceToken reference -> translator.attribute(reference.value());
-            case NativeFunction function -> translator.function(function);
-            default -> throw new UnsupportedOperationException("The " + DATABASE + " driver does not support "
-                    + "the assignment of " + calculated.getClass().getName());
-        };
+        if (calculated instanceof ReferenceToken reference) {
+            return translator.attribute(reference.value());
+        }
+        if (calculated instanceof NativeFunction function) {
+            return translator.function(function);
+        }
+        throw new UnsupportedOperationException("The " + DATABASE + " driver does not support "
+                + "the assignment of " + calculated.getClass().getName());
     }
 
     /**
@@ -124,12 +126,10 @@ final class QuestDBNativeFunction {
             names.add(reference.value());
         } else if (calculated instanceof NativeFunction function) {
             for (var argument : function.arguments()) {
-                switch (argument) {
-                    case FunctionArgument.AttributePath path -> names.add(path.path());
-                    case FunctionArgument.NativeArgument nested -> collect(nested.function(), names);
-                    default -> {
-                        // values are not stored attributes
-                    }
+                if (argument instanceof FunctionArgument.AttributePath path) {
+                    names.add(path.path());
+                } else if (argument instanceof FunctionArgument.NativeArgument nested) {
+                    collect(nested.function(), names);
                 }
             }
         }
@@ -244,11 +244,14 @@ final class QuestDBNativeFunction {
     }
 
     private String expression(CriteriaOperand operand, boolean typed) {
-        return switch (operand) {
-            case CriteriaOperand.Attribute attribute -> attribute(attribute.name());
-            case CriteriaOperand.Constant constant -> constantExpression(constant, typed);
-            case CriteriaOperand.Function function -> function(function.function());
-        };
+        if (operand instanceof CriteriaOperand.Attribute attribute) {
+            return attribute(attribute.name());
+        }
+        if (operand instanceof CriteriaOperand.Constant constant) {
+            return constantExpression(constant, typed);
+        }
+        var function = (CriteriaOperand.Function) operand;
+        return function(function.function());
     }
 
     private String constantExpression(CriteriaOperand.Constant constant, boolean typed) {
@@ -297,12 +300,16 @@ final class QuestDBNativeFunction {
     }
 
     private static Object value(FunctionArgument argument) {
-        return switch (argument) {
-            case FunctionArgument.Literal literal -> literal.value();
-            case FunctionArgument.ValueArgument value -> value.value().get();
-            case FunctionArgument.EvaluableArgument nested -> nested.function().get();
-            default -> null;
-        };
+        if (argument instanceof FunctionArgument.Literal literal) {
+            return literal.value();
+        }
+        if (argument instanceof FunctionArgument.ValueArgument value) {
+            return value.value().get();
+        }
+        if (argument instanceof FunctionArgument.EvaluableArgument nested) {
+            return nested.function().get();
+        }
+        return null;
     }
 
     private String attribute(String name) {
@@ -396,12 +403,9 @@ final class QuestDBNativeFunction {
     }
 
     private String argument(FunctionSignature function, int index, ArgumentType type, FunctionArgument argument) {
-        return switch (argument) {
-            case FunctionArgument.AttributePath path -> {
-                if (type == ArgumentType.INTEGER) {
-                    throw unsupportedLength(function);
-                }
-                yield attribute(path.path());
+        if (argument instanceof FunctionArgument.AttributePath path) {
+            if (type == ArgumentType.INTEGER) {
+                throw unsupportedLength(function);
             }
             return attribute(path.path());
         }
