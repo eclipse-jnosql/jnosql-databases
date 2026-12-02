@@ -186,18 +186,18 @@ final class OracleNativeFunction {
     private Sql comparison(String operator, CriteriaOperand left, CriteriaOperand right) {
         var leftExpression = expression(left);
         var rightExpression = expression(right);
-        if (!stored(left) || !stored(right)) {
+        if (!reference(left) && !reference(right)) {
             return Sql.compose(false, leftExpression, operator, rightExpression);
         }
-        // Oracle treats two empty sequences as equal, so both stored operands must exist
+        // Oracle treats two empty sequences as equal, so an attribute comparison requires both operands to exist
         return Sql.compose(false, "(", leftExpression, operator, rightExpression, " AND EXISTS ", leftExpression,
                 " AND EXISTS ", rightExpression, ")");
     }
 
-    private static boolean stored(CriteriaOperand operand) {
+    private static boolean reference(CriteriaOperand operand) {
         return switch (operand) {
             case CriteriaOperand.Constant constant -> ReferenceTokens.calculated(constant.value()).isPresent();
-            default -> true;
+            default -> false;
         };
     }
 
