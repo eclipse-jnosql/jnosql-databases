@@ -22,7 +22,8 @@ import org.eclipse.jnosql.communication.function.NativeFunction;
 import org.eclipse.jnosql.communication.semistructured.CommunicationEntity;
 import org.eclipse.jnosql.communication.semistructured.CriteriaCondition;
 import org.eclipse.jnosql.communication.semistructured.DefaultSelectQuery;
-import org.eclipse.jnosql.communication.semistructured.DefaultUpdateQuery;
+import org.eclipse.jnosql.communication.semistructured.NativeFunctionQueries;
+import org.eclipse.jnosql.communication.semistructured.UpdateQuery;
 import org.eclipse.jnosql.communication.semistructured.Element;
 import org.junit.jupiter.api.AfterAll;
 import org.junit.jupiter.api.BeforeAll;
@@ -181,8 +182,8 @@ class ScalarOperationCommunicationIntegrationTest {
             product(MUTATIONS, "2", 10, 10, "Ana", BigDecimal.ONE, BigDecimal.ONE);
         }
 
-        private DefaultUpdateQuery update(String id, Element... sets) {
-            return new DefaultUpdateQuery(MUTATIONS, List.of(sets), CriteriaCondition.eq(Element.of("id", id)));
+        private UpdateQuery update(String id, Element... sets) {
+            return NativeFunctionQueries.update(MUTATIONS, List.of(sets), CriteriaCondition.eq(Element.of("id", id)));
         }
 
         private Integer stock(String id) {
@@ -254,7 +255,7 @@ class ScalarOperationCommunicationIntegrationTest {
         @Test
         @DisplayName("A restriction that is not the primary key is rejected")
         void shouldRejectNonKeyRestriction() {
-            var query = new DefaultUpdateQuery(MUTATIONS, List.of(Element.of("stock",
+            var query = NativeFunctionQueries.update(MUTATIONS, List.of(Element.of("stock",
                     ReferenceToken.of("minimumStock"))), CriteriaCondition.eq(Element.of("name", "Ana")));
 
             assertThatThrownBy(() -> manager.update(query)).isInstanceOf(UnsupportedOperationException.class);
