@@ -26,6 +26,7 @@ import org.eclipse.jnosql.communication.semistructured.DefaultUpdateQuery;
 import org.eclipse.jnosql.communication.semistructured.Element;
 import org.junit.jupiter.api.AfterAll;
 import org.junit.jupiter.api.BeforeAll;
+import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Nested;
 import org.junit.jupiter.api.Test;
@@ -174,6 +175,12 @@ class ScalarOperationCommunicationIntegrationTest {
     @DisplayName("Given calculated updates")
     class CalculatedUpdates {
 
+        @BeforeEach
+        void resetFixtures() {
+            product(MUTATIONS, "1", 5, 10, "Otavio", BigDecimal.ONE, BigDecimal.ONE);
+            product(MUTATIONS, "2", 10, 10, "Ana", BigDecimal.ONE, BigDecimal.ONE);
+        }
+
         private DefaultUpdateQuery update(String id, Element... sets) {
             return new DefaultUpdateQuery(MUTATIONS, List.of(sets), CriteriaCondition.eq(Element.of("id", id)));
         }
@@ -220,6 +227,19 @@ class ScalarOperationCommunicationIntegrationTest {
                     soft.assertThat(item.find("minimumStock", BigDecimal.class).orElseThrow().intValue())
                             .isEqualTo(10);
                 });
+            }
+        }
+
+        @Test
+        @DisplayName("An embedded document assigned next to a calculated value is stored as a map")
+        void shouldStoreEmbeddedDocument() {
+            manager.update(update("1", Element.of("stock", ReferenceToken.of("minimumStock")),
+                    Element.of("address", List.of(Element.of("city", "Lisbon")))));
+
+            try (Stream<CommunicationEntity> result = manager.select(new DefaultSelectQuery(0, 0, MUTATIONS,
+                    List.of(), List.of(), CriteriaCondition.eq(Element.of("id", "1")), false))) {
+                var address = result.findFirst().orElseThrow().find("address", Object.class).orElseThrow();
+                assertThat(address.toString()).contains("city").contains("Lisbon");
             }
         }
 
