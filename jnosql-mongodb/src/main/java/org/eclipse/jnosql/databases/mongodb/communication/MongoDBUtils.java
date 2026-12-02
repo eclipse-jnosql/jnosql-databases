@@ -58,7 +58,7 @@ final class MongoDBUtils {
         return Updates.combine(fields);
     }
 
-    private static Object convert(Value value) {
+    static Object convert(Value value) {
         Object val = ValueUtil.convert(value, MongoDBValueWriteDecorator.MONGO_DB_VALUE_WRITER);
         if (val instanceof Element subDocument) {
             Object converted = convert(subDocument.value());
