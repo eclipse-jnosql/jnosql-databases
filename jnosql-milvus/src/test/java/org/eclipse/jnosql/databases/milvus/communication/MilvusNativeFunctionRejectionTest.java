@@ -17,9 +17,8 @@ package org.eclipse.jnosql.databases.milvus.communication;
 import org.eclipse.jnosql.mapping.vector.VectorSelectQuery;
 import org.eclipse.jnosql.mapping.vector.DenseVector;
 import java.util.List;
-import org.eclipse.jnosql.communication.semistructured.DefaultDeleteQuery;
+import org.eclipse.jnosql.communication.semistructured.NativeFunctionQueries;
 import org.eclipse.jnosql.communication.semistructured.DefaultSelectQuery;
-import org.eclipse.jnosql.communication.semistructured.DefaultUpdateQuery;
 import org.eclipse.jnosql.communication.ReferenceToken;
 import org.eclipse.jnosql.communication.Condition;
 import org.eclipse.jnosql.communication.Value;
@@ -187,7 +186,7 @@ class MilvusNativeFunctionRejectionTest {
                 soft.assertThatThrownBy(() -> manager.search(search)).isInstanceOf(UnsupportedOperationException.class);
                 soft.assertThatThrownBy(() -> manager.select(select)).isInstanceOf(UnsupportedOperationException.class);
                 soft.assertThatThrownBy(() -> manager.count(count)).isInstanceOf(UnsupportedOperationException.class);
-                soft.assertThatThrownBy(() -> manager.delete(new DefaultDeleteQuery("books", condition, List.of())))
+                soft.assertThatThrownBy(() -> manager.delete(NativeFunctionQueries.delete("books", condition, List.of())))
                         .isInstanceOf(UnsupportedOperationException.class);
             });
             verifyNoInteractions(client);
@@ -197,7 +196,7 @@ class MilvusNativeFunctionRejectionTest {
         @MethodSource("org.eclipse.jnosql.databases.milvus.communication.MilvusNativeFunctionRejectionTest#assignments")
         @DisplayName("A calculated assignment is rejected before any client request")
         void shouldRejectAssignments(String name, List<Element> sets) {
-            var query = new DefaultUpdateQuery("books", sets, CriteriaCondition.eq(Element.of("id", 1)));
+            var query = NativeFunctionQueries.update("books", sets, CriteriaCondition.eq(Element.of("id", 1)));
 
             assertSoftly(soft -> soft.assertThatThrownBy(() -> manager.update(query))
                     .isInstanceOf(UnsupportedOperationException.class));
