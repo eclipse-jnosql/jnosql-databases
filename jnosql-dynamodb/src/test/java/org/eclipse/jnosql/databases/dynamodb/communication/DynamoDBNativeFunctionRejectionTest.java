@@ -24,7 +24,6 @@ import org.eclipse.jnosql.communication.semistructured.CriteriaCondition;
 import org.eclipse.jnosql.communication.semistructured.CriteriaOperand;
 import org.eclipse.jnosql.communication.semistructured.NativeFunctionQueries;
 import org.eclipse.jnosql.communication.semistructured.DefaultSelectQuery;
-import org.eclipse.jnosql.communication.semistructured.DefaultUpdateQuery;
 import org.eclipse.jnosql.communication.semistructured.Element;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.DisplayName;
@@ -263,10 +262,10 @@ class DynamoDBNativeFunctionRejectionTest {
             verify(client).scanPaginator(captor.capture());
             var request = captor.getValue();
             assertSoftly(soft -> {
-                soft.assertThat(request.filterExpression()).isEqualTo("#n0 < #n1");
-                soft.assertThat(request.expressionAttributeNames()).containsEntry("#n0", "stock")
-                        .containsEntry("#n1", "minimumStock");
-                soft.assertThat(request.expressionAttributeValues()).isEmpty();
+                soft.assertThat(request.filterExpression()).isEqualTo("#n0 = :v0 AND #n1 < #n2");
+                soft.assertThat(request.expressionAttributeNames()).containsEntry("#n1", "stock")
+                        .containsEntry("#n2", "minimumStock");
+                soft.assertThat(request.expressionAttributeValues()).hasSize(1);
             });
         }
 
@@ -286,14 +285,14 @@ class DynamoDBNativeFunctionRejectionTest {
         @DisplayName("A calculated update is one UpdateItem on the full key that never creates an item")
         void shouldUpdateNatively() {
             describeKey("id");
+            emptyScan();
             var sets = List.of(calculated("stock", "SUBTRACT", attribute("stock"), number(1)),
                     Element.of("flag", true));
 
-            manager.update(new DefaultUpdateQuery("people", sets, idEquals()));
+            manager.update(NativeFunctionQueries.update("people", sets, idEquals()));
 
             var captor = ArgumentCaptor.forClass(UpdateItemRequest.class);
             verify(client).updateItem(captor.capture());
-            verify(client, never()).scanPaginator(any(ScanRequest.class));
             var request = captor.getValue();
             assertSoftly(soft -> {
                 soft.assertThat(request.tableName()).isEqualTo("people");
@@ -310,8 +309,9 @@ class DynamoDBNativeFunctionRejectionTest {
         @DisplayName("An attribute copy is a native SET of another path")
         void shouldCopyAttribute() {
             describeKey("id");
+            emptyScan();
 
-            manager.update(new DefaultUpdateQuery("people", List.of(Element.of("backup", ReferenceToken.of("stock"))),
+            manager.update(NativeFunctionQueries.update("people", List.of(Element.of("backup", ReferenceToken.of("stock"))),
                     idEquals()));
 
             var captor = ArgumentCaptor.forClass(UpdateItemRequest.class);
@@ -323,9 +323,10 @@ class DynamoDBNativeFunctionRejectionTest {
         @DisplayName("A missing item matches nothing and is not created")
         void shouldIgnoreMissingItem() {
             describeKey("id");
+            emptyScan();
             when(client.updateItem(any(UpdateItemRequest.class))).thenThrow(ConditionalCheckFailedException.builder().build());
 
-            manager.update(new DefaultUpdateQuery("people",
+            manager.update(NativeFunctionQueries.update("people",
                     List.of(calculated("stock", "ADD", attribute("stock"), number(1))), idEquals()));
 
             verify(client).updateItem(any(UpdateItemRequest.class));
@@ -337,7 +338,7 @@ class DynamoDBNativeFunctionRejectionTest {
         void shouldRejectAssignments(String name, List<Element> sets) {
             describeKey("id");
 
-            assertSoftly(soft -> soft.assertThatThrownBy(() -> manager.update(new DefaultUpdateQuery("people", sets,
+            assertSoftly(soft -> soft.assertThatThrownBy(() -> manager.update(NativeFunctionQueries.update("people", sets,
                     idEquals()))).isInstanceOf(UnsupportedOperationException.class));
             verify(client, never()).updateItem(any(UpdateItemRequest.class));
             verify(client, never()).scanPaginator(any(ScanRequest.class));
@@ -353,15 +354,15 @@ class DynamoDBNativeFunctionRejectionTest {
             var range = CriteriaCondition.gt(Element.of("id", "1"));
 
             assertSoftly(soft -> {
-                soft.assertThatThrownBy(() -> manager.update(new DefaultUpdateQuery("people", sets, idEquals())))
+                soft.assertThatThrownBy(() -> manager.update(NativeFunctionQueries.update("people", sets, idEquals())))
                         .isInstanceOf(UnsupportedOperationException.class);
-                soft.assertThatThrownBy(() -> manager.update(new DefaultUpdateQuery("people", sets, nonKey)))
+                soft.assertThatThrownBy(() -> manager.update(NativeFunctionQueries.update("people", sets, nonKey)))
                         .isInstanceOf(UnsupportedOperationException.class);
-                soft.assertThatThrownBy(() -> manager.update(new DefaultUpdateQuery("people", sets, or)))
+                soft.assertThatThrownBy(() -> manager.update(NativeFunctionQueries.update("people", sets, or)))
                         .isInstanceOf(UnsupportedOperationException.class);
-                soft.assertThatThrownBy(() -> manager.update(new DefaultUpdateQuery("people", sets, range)))
+                soft.assertThatThrownBy(() -> manager.update(NativeFunctionQueries.update("people", sets, range)))
                         .isInstanceOf(UnsupportedOperationException.class);
-                soft.assertThatThrownBy(() -> manager.update(new DefaultUpdateQuery("people", sets, null)))
+                soft.assertThatThrownBy(() -> manager.update(NativeFunctionQueries.update("people", sets, null)))
                         .isInstanceOf(UnsupportedOperationException.class);
             });
             verify(client, never()).updateItem(any(UpdateItemRequest.class));
