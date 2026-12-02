@@ -17,6 +17,8 @@
 package org.eclipse.jnosql.databases.couchdb.communication;
 
 
+import org.eclipse.jnosql.communication.driver.ReferenceTokens;
+import org.eclipse.jnosql.communication.semistructured.UpdateQuery;
 import org.eclipse.jnosql.communication.semistructured.CommunicationEntity;
 import org.eclipse.jnosql.communication.semistructured.DeleteQuery;
 import org.eclipse.jnosql.communication.semistructured.SelectQuery;
@@ -115,4 +117,13 @@ class DefaultCouchDBDocumentManager implements CouchDBDocumentManager {
         connector.close();
     }
 
+    @Override
+    public void update(UpdateQuery query) {
+        java.util.Objects.requireNonNull(query, "query is required");
+        if (query.sets().stream().anyMatch(set -> ReferenceTokens.contains(set.value()))) {
+            throw new UnsupportedOperationException("Attribute references in assignments are not supported in the "
+                    + "CouchDB driver: an assignment cannot store an expression");
+        }
+        CouchDBDocumentManager.super.update(query);
+    }
 }
