@@ -15,6 +15,7 @@
 package org.eclipse.jnosql.databases.couchbase.communication;
 
 import org.eclipse.jnosql.communication.Condition;
+import org.eclipse.jnosql.communication.ReferenceToken;
 import org.eclipse.jnosql.communication.Value;
 import org.eclipse.jnosql.communication.function.FunctionArgument;
 import org.eclipse.jnosql.communication.function.NativeFunction;
@@ -27,11 +28,16 @@ import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Nested;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.Arguments;
 import org.junit.jupiter.params.provider.CsvSource;
+import org.junit.jupiter.params.provider.MethodSource;
 import org.junit.jupiter.params.provider.ValueSource;
 
+import java.math.BigDecimal;
+import java.math.BigInteger;
 import java.util.List;
 import java.util.Optional;
+import java.util.stream.Stream;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
@@ -401,6 +407,336 @@ class N1QLNativeFunctionTest {
                     constant("x")), false);
 
             assertThat(where(query)).isEqualTo("(UPPER(`a`` OR 1=1 --`) = $p0)");
+        }
+    }
+
+    private static N1QLQuery updateSets(List<Element> sets, CriteriaCondition condition) {
+        UpdateQuery query = mock(UpdateQuery.class);
+        when(query.name()).thenReturn("person");
+        when(query.sets()).thenReturn(sets);
+        when(query.where()).thenReturn(Optional.of(condition));
+        return new N1QLUpdateQueryBuilder(query, "bucket", "scope").get();
+    }
+
+    private static FunctionArgument nested(String name, FunctionArgument... arguments) {
+        return new FunctionArgument.NativeArgument(NativeFunction.of(name, arguments));
+    }
+
+    private static String setClause(N1QLQuery query) {
+        var n1ql = query.query().replaceAll("\\s+", " ");
+        return n1ql.substring(n1ql.indexOf(" SET ") + 5, n1ql.indexOf(" WHERE"));
+    }
+
+    @Nested
+    @DisplayName("Given scalar operations and attribute references")
+    class ScalarOperations {
+
+        @ParameterizedTest(name = "{0} attribute comparison uses {1}")
+        @CsvSource({"gt,>", "gte,>=", "lt,<", "lte,<=", "eq,="})
+        void shouldCompareAttributes(String type, String operator) {
+            var element = Element.of("stock", ReferenceToken.of("minimumStock"));
+            var condition = switch (type) {
+                case "gt" -> CriteriaCondition.gt(element);
+                case "gte" -> CriteriaCondition.gte(element);
+                case "lt" -> CriteriaCondition.lt(element);
+                case "lte" -> CriteriaCondition.lte(element);
+                default -> CriteriaCondition.eq(element);
+            };
+
+            var query = select(condition, false);
+
+            assertSoftly(soft -> {
+                soft.assertThat(where(query)).isEqualTo("(`stock` " + operator + " `minimumStock`)");
+                soft.assertThat(query.params().getNames()).isEmpty();
+            });
+        }
+
+        @Test
+        @DisplayName("A string equal to an attribute name is bound as a parameter")
+        void shouldBindLiteral() {
+            var query = select(compare(function("UPPER", attribute("stock")), Condition.EQUALS,
+                    constant("minimumStock")), false);
+
+            assertSoftly(soft -> {
+                soft.assertThat(where(query)).isEqualTo("(UPPER(`stock`) = $p0)");
+                soft.assertThat(query.params().get("$p0")).isEqualTo("minimumStock");
+            });
+        }
+
+        @Test
+        @DisplayName("A referenced _id never takes the identifier lookup")
+        void shouldNotLookupById() {
+            var query = select(CriteriaCondition.eq(Element.of("_id", ReferenceToken.of("other"))), false);
+
+            assertThat(where(query)).isEqualTo("(`_id` = `other`)");
+        }
+
+        @ParameterizedTest(name = "{0} is translated to {1}")
+        @CsvSource({"ADD,+", "SUBTRACT,-", "MULTIPLY,*"})
+        void shouldTranslateArithmetic(String name, String operator) {
+            var query = select(compare(function(name, attribute("price"), attribute("quantity")),
+                    Condition.GREATER_THAN, constant(1000)), false);
+
+            assertSoftly(soft -> {
+                soft.assertThat(where(query)).isEqualTo("((`price` " + operator + " `quantity`) > $p0)");
+                soft.assertThat(query.params().get("$p0")).isEqualTo(1000);
+            });
+        }
+
+        @Test
+        @DisplayName("NEGATE and POSITIVE keep their operand")
+        void shouldTranslateSigns() {
+            var negate = select(compare(function("NEGATE", attribute("a")), Condition.EQUALS, constant(1)), false);
+            var positive = select(compare(function("POSITIVE", attribute("a")), Condition.EQUALS, constant(1)),
+                    false);
+
+            assertSoftly(soft -> {
+                soft.assertThat(where(negate)).isEqualTo("((-`a`) = $p0)");
+                soft.assertThat(where(positive)).isEqualTo("((`a` * 1) = $p0)");
+            });
+        }
+
+        @Test
+        @DisplayName("ABS over a subtraction keeps nesting and operand order")
+        void shouldTranslateNested() {
+            var query = select(compare(function("ABS", nested("SUBTRACT", attribute("income"), attribute("expenses"))),
+                    Condition.GREATER_THAN, constant(100)), false);
+
+            assertThat(where(query)).isEqualTo("(ABS((`income` - `expenses`)) > $p0)");
+        }
+
+        @Test
+        @DisplayName("Arithmetic precedence is kept by nesting parentheses")
+        void shouldKeepPrecedence() {
+            var query = select(compare(function("MULTIPLY", nested("ADD", attribute("a"), attribute("b")),
+                    attribute("c")), Condition.EQUALS, constant(1)), false);
+
+            assertThat(where(query)).isEqualTo("(((`a` + `b`) * `c`) = $p0)");
+        }
+
+        @Test
+        @DisplayName("A bound value is a parameter")
+        void shouldBindValue() {
+            var query = select(compare(function("ADD", attribute("a"),
+                    new FunctionArgument.ValueArgument(Value.of(BigInteger.TEN))), Condition.EQUALS, constant(1)),
+                    false);
+
+            assertSoftly(soft -> {
+                soft.assertThat(where(query)).isEqualTo("((`a` + $p0) = $p1)");
+                soft.assertThat(query.params().get("$p0")).isEqualTo(10L);
+            });
+        }
+
+        static Stream<Object> inexactNumbers() {
+            return Stream.of(BigInteger.ONE.shiftLeft(60), (1L << 54), new BigDecimal("0.1"));
+        }
+
+        @ParameterizedTest
+        @MethodSource("inexactNumbers")
+        @DisplayName("A number that is not exact as a double is rejected")
+        void shouldRejectInexactNumbers(Object number) {
+            var condition = compare(function("ADD", attribute("a"),
+                    new FunctionArgument.ValueArgument(Value.of(number))), Condition.EQUALS, constant(1));
+
+            assertThatThrownBy(() -> select(condition, false)).isInstanceOf(UnsupportedOperationException.class);
+        }
+
+        @Test
+        @DisplayName("DIVIDE is accepted with a fractional operand and a non-zero divisor")
+        void shouldDivide() {
+            var query = select(compare(function("DIVIDE", attribute("total"), FunctionArgument.literal(2.5)),
+                    Condition.EQUALS, constant(2)), false);
+
+            assertThat(where(query)).isEqualTo("((`total` / $p0) = $p1)");
+        }
+
+        static Stream<List<FunctionArgument>> invalidDivisions() {
+            return Stream.of(
+                    List.of(attribute("a"), attribute("b")),
+                    List.of(attribute("a"), FunctionArgument.literal(2)),
+                    List.of(attribute("a"), FunctionArgument.literal(0.0)),
+                    List.of(attribute("a"), FunctionArgument.literal(BigDecimal.ZERO)),
+                    List.of(FunctionArgument.literal(1.5), attribute("b")));
+        }
+
+        @ParameterizedTest
+        @MethodSource("invalidDivisions")
+        @DisplayName("DIVIDE without a fractional operand or without a non-zero value divisor is rejected")
+        void shouldRejectDivision(List<FunctionArgument> arguments) {
+            var condition = compare(function("DIVIDE", arguments.toArray(FunctionArgument[]::new)),
+                    Condition.EQUALS, constant(1));
+
+            assertThatThrownBy(() -> select(condition, false)).isInstanceOf(UnsupportedOperationException.class)
+                    .hasMessageContaining("Couchbase");
+        }
+
+        @Test
+        @DisplayName("CONCAT uses the SQL++ operator in operand order")
+        void shouldConcat() {
+            var query = select(compare(function("CONCAT", nested("CONCAT", attribute("firstName"),
+                    FunctionArgument.literal(" ")), attribute("lastName")), Condition.EQUALS, constant("Ota S")),
+                    false);
+
+            assertThat(where(query)).isEqualTo("(((`firstName` || $p0) || `lastName`) = $p1)");
+        }
+
+        @Test
+        @DisplayName("LIKE ESCAPE binds the pattern and inlines the escape")
+        void shouldLikeEscape() {
+            var like = function("LIKE", attribute("code"), FunctionArgument.literal("ABC!_%"),
+                    FunctionArgument.literal("!"));
+
+            var query = select(compare(like, Condition.EQUALS, constant(true)), false);
+
+            assertSoftly(soft -> {
+                soft.assertThat(where(query)).isEqualTo("(`code` LIKE $p0 ESCAPE '!')");
+                soft.assertThat(query.params().get("$p0")).isEqualTo("ABC!_%");
+            });
+        }
+
+        static Stream<Arguments> escapes() {
+            return Stream.of(Arguments.of("'", "''''"), Arguments.of("\\", "'\\\\'"));
+        }
+
+        @ParameterizedTest
+        @MethodSource("escapes")
+        @DisplayName("A quote or backslash escape is rendered safely")
+        void shouldQuoteEscape(String escape, String rendered) {
+            var like = function("LIKE", attribute("code"), FunctionArgument.literal(escape + "%"),
+                    FunctionArgument.literal(escape));
+
+            var query = select(compare(like, Condition.EQUALS, constant(true)), false);
+
+            assertThat(where(query)).endsWith("ESCAPE " + rendered + ")");
+        }
+
+        @Test
+        @DisplayName("NOT keeps the LIKE ESCAPE predicate")
+        void shouldNegateLike() {
+            var like = CriteriaCondition.of(function("LIKE", attribute("code"), FunctionArgument.literal("A%"),
+                    FunctionArgument.literal("!")), Condition.EQUALS, constant(true));
+
+            var query = select(like.negate(), false);
+
+            assertThat(where(query)).contains("NOT (").contains("ESCAPE '!'");
+        }
+
+        static Stream<CriteriaCondition> invalidLike() {
+            return Stream.of(
+                    CriteriaCondition.of(function("LIKE", attribute("a"), attribute("p"),
+                            FunctionArgument.literal("!")), Condition.EQUALS, constant(true)),
+                    CriteriaCondition.of(function("LIKE", attribute("a"), FunctionArgument.literal("A%"),
+                            FunctionArgument.literal("!")), Condition.EQUALS, constant(false)),
+                    CriteriaCondition.of(function("LIKE", attribute("a"), FunctionArgument.literal("A%"),
+                            FunctionArgument.literal("!")), Condition.GREATER_THAN, constant(1)));
+        }
+
+        @ParameterizedTest
+        @MethodSource("invalidLike")
+        void shouldRejectUnsupportedLike(CriteriaCondition condition) {
+            assertThatThrownBy(() -> select(condition, false)).isInstanceOf(UnsupportedOperationException.class);
+        }
+
+        @Test
+        @DisplayName("A malformed LIKE ESCAPE pattern keeps the core exception")
+        void shouldRejectMalformedPattern() {
+            var like = function("LIKE", attribute("a"), FunctionArgument.literal("A!B"),
+                    FunctionArgument.literal("!"));
+
+            assertThatThrownBy(() -> select(compare(like, Condition.EQUALS, constant(true)), false))
+                    .isInstanceOf(IllegalArgumentException.class);
+        }
+
+        @Test
+        @DisplayName("An attribute reference inside IN is rejected instead of being bound")
+        void shouldRejectReferencesInCollections() {
+            var in = compare(function("UPPER", attribute("a")), Condition.IN,
+                    constant(List.of(ReferenceToken.of("b"))));
+            var plain = CriteriaCondition.in(Element.of("a", List.of(ReferenceToken.of("b"))));
+
+            assertSoftly(soft -> {
+                soft.assertThatThrownBy(() -> select(in, false)).isInstanceOf(UnsupportedOperationException.class);
+                soft.assertThatThrownBy(() -> select(plain, false)).isInstanceOf(UnsupportedOperationException.class);
+            });
+        }
+
+        @Test
+        @DisplayName("Numeric results are rejected by LIKE")
+        void shouldRejectLikeOnArithmetic() {
+            var condition = compare(function("ADD", attribute("a"), attribute("b")), Condition.LIKE, constant("1%"));
+
+            assertThatThrownBy(() -> select(condition, false)).isInstanceOf(UnsupportedOperationException.class);
+        }
+    }
+
+    @Nested
+    @DisplayName("Given calculated assignments")
+    class Calculated {
+
+        private final CriteriaCondition byId = CriteriaCondition.eq(Element.of("_id", 1));
+
+        @Test
+        @DisplayName("SET stock = stock - 1 stays inside the database")
+        void shouldCalculate() {
+            var function = NativeFunction.of("SUBTRACT", attribute("stock"), FunctionArgument.literal(1));
+
+            var query = updateSets(List.of(Element.of("stock", function)), byId);
+
+            assertSoftly(soft -> {
+                soft.assertThat(setClause(query)).isEqualTo("d.`stock` = (d.`stock` - $p0)");
+                soft.assertThat(query.params().get("$p0")).isEqualTo(1);
+            });
+        }
+
+        @Test
+        @DisplayName("Calculated, reference and ordinary assignments can be mixed")
+        void shouldMixAssignments() {
+            var upper = NativeFunction.of("UPPER", attribute("name"));
+
+            var query = updateSets(List.of(Element.of("name", upper), Element.of("copy", ReferenceToken.of("nick")),
+                    Element.of("status", "x")), byId);
+
+            assertSoftly(soft -> {
+                soft.assertThat(setClause(query)).isEqualTo("d.`name` = UPPER(d.`name`), d.`copy` = d.`nick`, "
+                        + "d.`status` = $p0");
+                soft.assertThat(query.params().get("$p0")).isEqualTo("x");
+            });
+        }
+
+        @Test
+        @DisplayName("Ordinary assignments keep binding every value")
+        void shouldKeepOrdinary() {
+            var query = updateSets(List.of(Element.of("a", 1), Element.of("b", "x")), byId);
+
+            assertThat(setClause(query)).isEqualTo("d.`a` = $p0, d.`b` = $p1");
+        }
+
+        @Test
+        @DisplayName("A reference condition in an update predicate is translated")
+        void shouldTranslateReferenceWhere() {
+            var query = updateSets(List.of(Element.of("a", 1)),
+                    CriteriaCondition.lt(Element.of("stock", ReferenceToken.of("minimumStock"))));
+
+            assertThat(where(query)).isEqualTo("(d.`stock` < d.`minimumStock`) RETURNING d.*");
+        }
+
+        static Stream<List<Element>> unsafe() {
+            var abs = NativeFunction.of("ABS", new FunctionArgument.AttributePath("b"));
+            return Stream.of(
+                    List.of(Element.of("a", abs), Element.of("b", 1)),
+                    List.of(Element.of("a", ReferenceToken.of("b")), Element.of("b", ReferenceToken.of("a"))),
+                    List.of(Element.of("a", abs), Element.of("a", 1)),
+                    List.of(Element.of("a", List.of(ReferenceToken.of("b")))),
+                    List.of(Element.of("a", NativeFunction.of("SOUNDEX", new FunctionArgument.AttributePath("b")))),
+                    List.of(Element.of("a", NativeFunction.of("DIVIDE", new FunctionArgument.AttributePath("a"),
+                            FunctionArgument.literal(2)))));
+        }
+
+        @ParameterizedTest
+        @MethodSource("unsafe")
+        @DisplayName("An unsafe or unsupported assignment is rejected")
+        void shouldRejectUnsafe(List<Element> sets) {
+            assertThatThrownBy(() -> updateSets(sets, byId)).isInstanceOf(UnsupportedOperationException.class);
         }
     }
 }
