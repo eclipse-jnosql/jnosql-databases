@@ -20,6 +20,7 @@ import io.questdb.client.QuestDB;
 import io.questdb.client.cutlass.qwp.client.QwpBindSetter;
 import io.questdb.client.cutlass.qwp.client.QwpBindValues;
 import org.eclipse.jnosql.communication.Condition;
+import org.eclipse.jnosql.communication.ReferenceToken;
 import org.eclipse.jnosql.communication.Value;
 import org.eclipse.jnosql.communication.function.FunctionArgument;
 import org.eclipse.jnosql.communication.function.NativeFunction;
@@ -201,6 +202,111 @@ class QuestDBNativeFunctionCommunicationTest {
             assertSoftly(soft -> soft.assertThatThrownBy(() -> manager.delete(
                     new DefaultDeleteQuery("sensor_reading", condition, List.of())))
                     .isInstanceOf(UnsupportedOperationException.class));
+            verifyNoInteractions(questDB);
+        }
+    }
+
+    private static FunctionArgument number(Object value) {
+        return new FunctionArgument.ValueArgument(Value.of(value));
+    }
+
+    static Stream<Arguments> rejectedScalar() {
+        var location = CriteriaCondition.eq(Element.of("location", "Lisbon"));
+        var swap = List.of(Element.of("a", ReferenceToken.of("b")), Element.of("b", ReferenceToken.of("a")));
+        var invalid = List.of(Element.of("a", NativeFunction.of("ADD", attr("a"), number(1))),
+                Element.of("b", NativeFunction.of("SOUNDEX", attr("b"))));
+        var like = List.of(Element.of("a", NativeFunction.of("LIKE", attr("b"), number("x"), number("!"))));
+        return Stream.of(
+                Arguments.of("swap between assignments", swap, location),
+                Arguments.of("an unsupported assignment after a valid one", invalid, location),
+                Arguments.of("LIKE assignment", like, location),
+                Arguments.of("a calculated assignment with an unsupported predicate",
+                        List.of(Element.of("a", NativeFunction.of("ADD", attr("a"), number(1)))),
+                        eq(fn("DIVIDE", attr("a"), number(2)), constant(1))));
+    }
+
+    @Nested
+    @DisplayName("Given scalar operations")
+    class ScalarOperations {
+
+        @Test
+        @DisplayName("An attribute comparison is sent as quoted columns and binds nothing")
+        void shouldSendAttributeComparison() {
+            manager.select(select(CriteriaCondition.lt(Element.of("stock", ReferenceToken.of("minimumStock"))), false));
+
+            assertSoftly(soft -> soft.assertThat(capturedSql(0)).isEqualTo(
+                    "SELECT * FROM \"sensor_reading\" WHERE (\"stock\" < \"minimumStock\")"));
+        }
+
+        @Test
+        @DisplayName("COUNT sends the arithmetic predicate with the bound number")
+        void shouldSendArithmeticCount() {
+            var condition = CriteriaCondition.of(fn("MULTIPLY", attr("price"), attr("quantity")),
+                    Condition.GREATER_THAN, constant(1000));
+
+            manager.count(select(condition, true));
+
+            var binds = capturedBinds(0);
+            assertSoftly(soft -> {
+                soft.assertThat(capturedSql(0)).isEqualTo(
+                        "SELECT COUNT(*) FROM \"sensor_reading\" WHERE ((\"price\" * \"quantity\") > $1)");
+                verify(binds).setLong(0, 1000L);
+            });
+        }
+
+        @Test
+        @DisplayName("A calculated update sends one statement with bound parameters")
+        void shouldSendCalculatedUpdate() {
+            var sets = List.of(Element.of("value", NativeFunction.of("SUBTRACT", attr("value"), number(1))));
+
+            manager.update(new DefaultUpdateQuery("sensor_reading", sets,
+                    CriteriaCondition.eq(Element.of("location", "Lisbon"))));
+
+            var binds = capturedBinds(0);
+            assertSoftly(soft -> {
+                soft.assertThat(capturedSql(0)).isEqualTo(
+                        "UPDATE \"sensor_reading\" SET \"value\" = (\"value\" - $1) WHERE \"location\" = $2");
+                verify(binds).setLong(0, 1L);
+                verify(binds).setVarchar(1, "Lisbon");
+            });
+        }
+
+        @Test
+        @DisplayName("An ordinary update is unchanged")
+        void shouldSendOrdinaryUpdate() {
+            manager.update(new DefaultUpdateQuery("sensor_reading", List.of(Element.of("label", "x")),
+                    CriteriaCondition.eq(Element.of("location", "Lisbon"))));
+
+            var binds = capturedBinds(0);
+            assertSoftly(soft -> {
+                soft.assertThat(capturedSql(0)).isEqualTo(
+                        "UPDATE \"sensor_reading\" SET \"label\" = $1 WHERE \"location\" = $2");
+                verify(binds).setVarchar(0, "x");
+                verify(binds).setVarchar(1, "Lisbon");
+            });
+        }
+
+        @ParameterizedTest(name = "{0}")
+        @MethodSource("org.eclipse.jnosql.databases.questdb.communication.QuestDBNativeFunctionCommunicationTest#rejectedScalar")
+        void shouldRejectUpdateBeforeAnyRequest(String name, List<Element> sets, CriteriaCondition condition) {
+            assertSoftly(soft -> soft.assertThatThrownBy(() -> manager.update(
+                    new DefaultUpdateQuery("sensor_reading", sets, condition)))
+                    .isInstanceOf(UnsupportedOperationException.class));
+            verifyNoInteractions(questDB);
+        }
+
+        @Test
+        @DisplayName("LIKE ESCAPE and integer division are rejected before any request")
+        void shouldRejectUnsupportedPredicates() {
+            var like = eq(fn("LIKE", attr("code"), number("ABC!_%"), number("!")), constant(true));
+            var division = eq(fn("DIVIDE", attr("a"), number(2)), constant(1));
+
+            assertSoftly(soft -> {
+                soft.assertThatThrownBy(() -> manager.select(select(like, false)))
+                        .isInstanceOf(UnsupportedOperationException.class);
+                soft.assertThatThrownBy(() -> manager.count(select(division, true)))
+                        .isInstanceOf(UnsupportedOperationException.class);
+            });
             verifyNoInteractions(questDB);
         }
     }
