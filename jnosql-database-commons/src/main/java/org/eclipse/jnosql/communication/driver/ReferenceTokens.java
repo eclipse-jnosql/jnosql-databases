@@ -19,6 +19,7 @@ import org.eclipse.jnosql.communication.Value;
 import org.eclipse.jnosql.communication.function.EvaluableFunction;
 import org.eclipse.jnosql.communication.function.NativeFunction;
 
+import java.util.Map;
 import java.util.Optional;
 
 /**
@@ -47,17 +48,24 @@ public final class ReferenceTokens {
      * @throws NullPointerException when the value is null
      */
     public static boolean contains(Value value) {
-        var content = content(value);
-        if (content instanceof Iterable<?> items) {
-            for (Object item : items) {
-                if (item instanceof ReferenceToken || item instanceof Value wrapped
-                        && content(wrapped) instanceof ReferenceToken) {
-                    return true;
+        return containsReference(content(value));
+    }
+
+    private static boolean containsReference(Object content) {
+        return switch (content) {
+            case ReferenceToken ignored -> true;
+            case Value wrapped when !isLazy(wrapped) -> containsReference(content(wrapped));
+            case Map<?, ?> map -> map.values().stream().anyMatch(ReferenceTokens::containsReference);
+            case Iterable<?> items -> {
+                for (Object item : items) {
+                    if (containsReference(item)) {
+                        yield true;
+                    }
                 }
+                yield false;
             }
-            return false;
-        }
-        return content instanceof ReferenceToken;
+            case null, default -> false;
+        };
     }
 
     /**
