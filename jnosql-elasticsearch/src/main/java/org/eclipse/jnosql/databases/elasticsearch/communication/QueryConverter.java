@@ -27,6 +27,7 @@ import co.elastic.clients.elasticsearch._types.query_dsl.WildcardQuery;
 import co.elastic.clients.elasticsearch.indices.get_mapping.IndexMappingRecord;
 import co.elastic.clients.json.JsonData;
 import org.eclipse.jnosql.communication.Condition;
+import org.eclipse.jnosql.communication.driver.ReferenceTokens;
 import org.eclipse.jnosql.communication.TypeReference;
 import org.eclipse.jnosql.communication.ValueUtil;
 import org.eclipse.jnosql.communication.semistructured.CriteriaCondition;
@@ -70,6 +71,10 @@ final class QueryConverter {
                     "The Elasticsearch driver does not support native functions in a predicate: the query DSL "
                     + "has no scalar function for filtering, term and match queries work on analyzed or indexed "
                     + "values instead of the stored string, and the driver does not use script queries");
+        }
+        if (ReferenceTokens.contains(condition.element().value())) {
+            throw new UnsupportedOperationException("Attribute references in predicates are not supported in the Elasticsearch driver: "
+                    + "the query DSL compares a field with a value, and a script query is not used");
         }
         switch (condition.condition()) {
             case AND, OR -> condition.element().get(new TypeReference<List<CriteriaCondition>>() {
