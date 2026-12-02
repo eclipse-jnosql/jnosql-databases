@@ -484,12 +484,12 @@ final class MilvusVectorManager implements VectorManager {
     }
 
     @Override
-    public void update(UpdateQuery query) {
+    public Iterable<org.eclipse.jnosql.communication.semistructured.CommunicationEntity> update(UpdateQuery query) {
         java.util.Objects.requireNonNull(query, "query is required");
-        if (query.sets().stream().anyMatch(set -> ReferenceTokens.contains(set.value()))) {
+        if (query.set().stream().anyMatch(set -> ReferenceTokens.contains(set.value()))) {
             throw new UnsupportedOperationException("Attribute references in assignments are not supported in the "
                     + "Milvus driver: an assignment cannot store an expression");
         }
-        VectorManager.super.update(query);
+        return VectorManager.super.update(query);
     }
 }
