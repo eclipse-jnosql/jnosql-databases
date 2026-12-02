@@ -24,7 +24,7 @@ import org.eclipse.jnosql.communication.semistructured.CommunicationEntity;
 import org.eclipse.jnosql.communication.semistructured.CriteriaCondition;
 import org.eclipse.jnosql.communication.semistructured.CriteriaOperand;
 import org.eclipse.jnosql.communication.semistructured.DefaultSelectQuery;
-import org.eclipse.jnosql.communication.semistructured.DefaultUpdateQuery;
+import org.eclipse.jnosql.communication.semistructured.NativeFunctionQueries;
 import org.eclipse.jnosql.communication.semistructured.Element;
 import org.junit.jupiter.api.BeforeAll;
 import org.junit.jupiter.api.BeforeEach;
@@ -385,7 +385,7 @@ class ScalarOperationCommunicationIntegrationTest {
         void shouldApplyCalculatedUpdate() {
             var set = List.of(Element.of("stock", NativeFunction.of("SUBTRACT", attribute("stock"), FunctionArgument.literal(1))),
                     Element.of("price", ReferenceToken.of("minimumStock")));
-            var where = new DefaultUpdateQuery(MUTATIONS, set, CriteriaCondition.eq(
+            var where = NativeFunctionQueries.update(MUTATIONS, set, CriteriaCondition.eq(
                     Element.of("lastName", "Santana")));
 
             manager.update(where);
