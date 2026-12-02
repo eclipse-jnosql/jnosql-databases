@@ -33,7 +33,6 @@ import org.eclipse.jnosql.communication.semistructured.CriteriaCondition;
 import org.eclipse.jnosql.communication.semistructured.CriteriaOperand;
 import org.eclipse.jnosql.communication.semistructured.NativeFunctionQueries;
 import org.eclipse.jnosql.communication.semistructured.DefaultSelectQuery;
-import org.eclipse.jnosql.communication.semistructured.DefaultUpdateQuery;
 import org.eclipse.jnosql.communication.semistructured.Element;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.DisplayName;
@@ -319,7 +318,7 @@ class OracleNativeFunctionManagerTest {
         @MethodSource("calculated")
         @DisplayName("Calculated assignments are rejected before any client interaction")
         void shouldRejectCalculatedUpdate(List<Element> sets, CriteriaCondition where) {
-            assertThatThrownBy(() -> manager.update(new DefaultUpdateQuery("person", sets, where)))
+            assertThatThrownBy(() -> manager.update(NativeFunctionQueries.update("person", sets, where)))
                     .isInstanceOf(UnsupportedOperationException.class);
             verifyNoInteractions(handle);
         }
