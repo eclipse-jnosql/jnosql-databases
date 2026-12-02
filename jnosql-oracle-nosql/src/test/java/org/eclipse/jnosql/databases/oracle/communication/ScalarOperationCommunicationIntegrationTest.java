@@ -22,9 +22,8 @@ import org.eclipse.jnosql.communication.function.NativeFunction;
 import org.eclipse.jnosql.communication.semistructured.CommunicationEntity;
 import org.eclipse.jnosql.communication.semistructured.CriteriaCondition;
 import org.eclipse.jnosql.communication.semistructured.CriteriaOperand;
-import org.eclipse.jnosql.communication.semistructured.DefaultDeleteQuery;
+import org.eclipse.jnosql.communication.semistructured.NativeFunctionQueries;
 import org.eclipse.jnosql.communication.semistructured.DefaultSelectQuery;
-import org.eclipse.jnosql.communication.semistructured.DefaultUpdateQuery;
 import org.eclipse.jnosql.communication.semistructured.Element;
 import org.junit.jupiter.api.BeforeAll;
 import org.junit.jupiter.api.BeforeEach;
@@ -66,7 +65,7 @@ class ScalarOperationCommunicationIntegrationTest {
         var deadline = System.nanoTime() + java.time.Duration.ofSeconds(180).toNanos();
         while (true) {
             try {
-                manager.delete(new DefaultDeleteQuery(PRODUCTS, null, List.of()));
+                manager.delete(NativeFunctionQueries.delete(PRODUCTS, null, List.of()));
                 manager.count(new DefaultSelectQuery(0, 0, PRODUCTS, List.of(), List.of(), null, true));
                 return;
             } catch (RuntimeException exception) {
@@ -80,7 +79,7 @@ class ScalarOperationCommunicationIntegrationTest {
 
     @BeforeEach
     void insertDataset() {
-        manager.delete(new DefaultDeleteQuery(PRODUCTS, null, List.of()));
+        manager.delete(NativeFunctionQueries.delete(PRODUCTS, null, List.of()));
         product(1, "Otavio", "Santana", "ABC_1", 10, 120, 5, 10, 1000, 850);
         product(2, "Ana", "Silva", "ABCD1", 10, 100, 10, 10, 500, 450);
         product(3, "", "Ota", "ABC%1", 20, 60, 15, 10, 100, 300);
@@ -398,7 +397,7 @@ class ScalarOperationCommunicationIntegrationTest {
             var condition = compare(function("SUBTRACT", attribute("stock"), attribute("minimumStock")),
                     Condition.LESSER_THAN, constant(0));
 
-            var deleted = manager.deleteAndCount(new DefaultDeleteQuery(PRODUCTS, condition, List.of()));
+            var deleted = manager.deleteAndCount(NativeFunctionQueries.delete(PRODUCTS, condition, List.of()));
 
             assertSoftly(soft -> {
                 soft.assertThat(deleted).isEqualTo(1);
@@ -409,7 +408,7 @@ class ScalarOperationCommunicationIntegrationTest {
         @Test
         @DisplayName("DELETE with an attribute comparison removes only matching records")
         void shouldDeleteByAttributeComparison() {
-            manager.delete(new DefaultDeleteQuery(PRODUCTS,
+            manager.delete(NativeFunctionQueries.delete(PRODUCTS,
                     CriteriaCondition.gt(Element.of("stock", ReferenceToken.of("minimumStock"))), List.of()));
 
             assertThat(products(null)).isEqualTo(ids(1, 2, 4, 5));
@@ -426,7 +425,7 @@ class ScalarOperationCommunicationIntegrationTest {
         @Test
         @DisplayName("An ordinary update keeps its behaviour")
         void shouldKeepOrdinaryUpdate() {
-            manager.update(new DefaultUpdateQuery(PRODUCTS, List.of(Element.of("lastName", "Changed")), id(1)));
+            manager.update(NativeFunctionQueries.update(PRODUCTS, List.of(Element.of("lastName", "Changed")), id(1)));
 
             assertSoftly(soft -> {
                 soft.assertThat(value(1, "lastName")).isEqualTo("Changed");
@@ -446,7 +445,7 @@ class ScalarOperationCommunicationIntegrationTest {
         @ParameterizedTest(name = "SET {0} is rejected and nothing is written")
         @MethodSource("calculated")
         void shouldRejectCalculatedAssignments(String label, Element calculated) {
-            assertThatThrownBy(() -> manager.update(new DefaultUpdateQuery(PRODUCTS,
+            assertThatThrownBy(() -> manager.update(NativeFunctionQueries.update(PRODUCTS,
                     List.of(Element.of("flag", true), calculated), id(1))))
                     .isInstanceOf(UnsupportedOperationException.class);
 
@@ -462,7 +461,7 @@ class ScalarOperationCommunicationIntegrationTest {
         void shouldRejectUnsupportedDelete() {
             var unsupported = compare(function("SOUNDEX", attribute("lastName")), Condition.EQUALS, constant("S"));
 
-            assertThatThrownBy(() -> manager.delete(new DefaultDeleteQuery(PRODUCTS, unsupported, List.of())))
+            assertThatThrownBy(() -> manager.delete(NativeFunctionQueries.delete(PRODUCTS, unsupported, List.of())))
                     .isInstanceOf(UnsupportedOperationException.class);
             assertThat(products(null)).isEqualTo(ids(1, 2, 3, 4, 5));
         }
