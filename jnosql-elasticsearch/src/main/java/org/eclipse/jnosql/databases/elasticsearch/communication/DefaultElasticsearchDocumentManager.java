@@ -15,6 +15,9 @@
  */
 package org.eclipse.jnosql.databases.elasticsearch.communication;
 
+
+import org.eclipse.jnosql.communication.driver.ReferenceTokens;
+import org.eclipse.jnosql.communication.semistructured.UpdateQuery;
 import co.elastic.clients.elasticsearch.ElasticsearchClient;
 import co.elastic.clients.elasticsearch._types.query_dsl.MatchQuery;
 import co.elastic.clients.elasticsearch.core.BulkRequest;
@@ -191,5 +194,15 @@ class DefaultElasticsearchDocumentManager implements ElasticsearchDocumentManage
         } catch (IOException e) {
             throw new ElasticsearchException("An error when close the client", e);
         }
+    }
+
+    @Override
+    public void update(UpdateQuery query) {
+        java.util.Objects.requireNonNull(query, "query is required");
+        if (query.sets().stream().anyMatch(set -> ReferenceTokens.contains(set.value()))) {
+            throw new UnsupportedOperationException("Attribute references in assignments are not supported in the "
+                    + "Elasticsearch driver: an assignment cannot store an expression");
+        }
+        ElasticsearchDocumentManager.super.update(query);
     }
 }
