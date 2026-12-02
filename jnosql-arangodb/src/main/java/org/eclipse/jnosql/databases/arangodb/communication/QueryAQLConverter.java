@@ -20,6 +20,7 @@ import jakarta.data.Direction;
 import jakarta.data.Sort;
 import org.eclipse.jnosql.communication.TypeReference;
 import org.eclipse.jnosql.communication.ValueUtil;
+import org.eclipse.jnosql.communication.driver.ReferenceTokens;
 import org.eclipse.jnosql.communication.driver.StringMatch;
 import org.eclipse.jnosql.communication.semistructured.CriteriaCondition;
 import org.eclipse.jnosql.communication.semistructured.DeleteQuery;
@@ -29,6 +30,7 @@ import org.eclipse.jnosql.communication.semistructured.UpdateQuery;
 
 import java.util.Collections;
 import java.util.HashMap;
+import java.util.HashSet;
 import java.util.List;
 import java.util.Map;
 import java.util.Optional;
@@ -117,14 +119,26 @@ final class QueryAQLConverter {
                 throw new IllegalArgumentException("At least one element is required to update");
             }
             String separator = "";
+            var targets = new HashSet<String>();
             for (Element element : query.sets()) {
-                String nameParam = getNameParam(element.name(), params);
+                if (!targets.add(element.name())) {
+                    throw new UnsupportedOperationException("The ArangoDB driver does not support more than one "
+                            + "assignment to " + element.name());
+                }
                 updatePart.append(separator)
                         .append(identifier(element.name()))
-                        .append(": ")
-                        .append(PARAM_APPENDER)
-                        .append(nameParam);
-                params.put(nameParam, ValueUtil.convert(element.value(), ArangoDBValueWriteDecorator.ARANGO_DB_VALUE_WRITER));
+                        .append(": ");
+                var calculated = ReferenceTokens.calculated(element.value());
+                if (calculated.isPresent()) {
+                    updatePart.append(ArangoNativeFunction.assignment(calculated.get(), alias, params));
+                } else if (ReferenceTokens.contains(element.value())) {
+                    throw new UnsupportedOperationException("The ArangoDB driver does not support an attribute "
+                            + "reference inside a collection");
+                } else {
+                    String nameParam = getNameParam(element.name(), params);
+                    updatePart.append(PARAM_APPENDER).append(nameParam);
+                    params.put(nameParam, ValueUtil.convert(element.value(), ArangoDBValueWriteDecorator.ARANGO_DB_VALUE_WRITER));
+                }
                 separator = ", ";
             }
             updatePart.append(" } IN ")
@@ -199,7 +213,7 @@ final class QueryAQLConverter {
                                          Map<String, Object> params,
                                          char entity) {
 
-        if (condition.isNative()) {
+        if (condition.isNative() || ArangoNativeFunction.isReference(condition)) {
             aql.append(ArangoNativeFunction.convert(condition, entity, params));
             return;
         }
