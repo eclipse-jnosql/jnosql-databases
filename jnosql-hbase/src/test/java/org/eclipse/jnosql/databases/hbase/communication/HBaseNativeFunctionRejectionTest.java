@@ -27,7 +27,6 @@ import org.eclipse.jnosql.communication.semistructured.CriteriaCondition;
 import org.eclipse.jnosql.communication.semistructured.CriteriaOperand;
 import org.eclipse.jnosql.communication.semistructured.NativeFunctionQueries;
 import org.eclipse.jnosql.communication.semistructured.DefaultSelectQuery;
-import org.eclipse.jnosql.communication.semistructured.DefaultUpdateQuery;
 import org.eclipse.jnosql.communication.semistructured.Element;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.DisplayName;
@@ -195,7 +194,7 @@ class HBaseNativeFunctionRejectionTest {
             assertSoftly(soft -> {
                 soft.assertThatThrownBy(() -> manager.select(new DefaultSelectQuery(0, 0, "people", List.of(),
                         List.of(), condition, false))).isInstanceOf(UnsupportedOperationException.class);
-                soft.assertThatThrownBy(() -> manager.delete(new DefaultDeleteQuery("people", condition, List.of())))
+                soft.assertThatThrownBy(() -> manager.delete(NativeFunctionQueries.delete("people", condition, List.of())))
                         .isInstanceOf(UnsupportedOperationException.class);
             });
             verifyNoInteractions(table);
@@ -205,7 +204,7 @@ class HBaseNativeFunctionRejectionTest {
         @MethodSource("org.eclipse.jnosql.databases.hbase.communication.HBaseNativeFunctionRejectionTest#assignments")
         @DisplayName("HBase increments are not arithmetic assignments, so a calculated update touches nothing")
         void shouldRejectAssignments(String name, List<Element> sets) {
-            var query = new DefaultUpdateQuery("people", sets, CriteriaCondition.eq(Element.of("_id", "a")));
+            var query = NativeFunctionQueries.update("people", sets, CriteriaCondition.eq(Element.of("_id", "a")));
 
             assertSoftly(soft -> soft.assertThatThrownBy(() -> manager.update(query))
                     .isInstanceOf(UnsupportedOperationException.class));
