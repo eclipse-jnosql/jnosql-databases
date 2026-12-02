@@ -281,7 +281,7 @@ class OracleNativeFunctionManagerTest {
                     Arguments.of(compare(function("CONCAT", attribute("firstName"), value(" ")), constant("Ota ")),
                             "concat(", List.of("person", " ", "Ota ")),
                     Arguments.of(compare(function("LIKE", attribute("code"), value("ABC!_%"), value("!")), constant(true)),
-                            "regex_like(", List.of("person", "(?s)\\x{41}\\x{42}\\x{43}\\x{5f}.*")));
+                            "regex_like(", List.of("person", "ABC_.*")));
         }
 
         @ParameterizedTest
