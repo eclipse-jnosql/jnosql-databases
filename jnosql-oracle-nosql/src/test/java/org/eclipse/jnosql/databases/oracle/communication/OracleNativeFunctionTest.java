@@ -789,7 +789,7 @@ class OracleNativeFunctionTest {
             var text = sql(CriteriaCondition.lt(Element.of("stock", ReferenceToken.of("minimumStock"))), params);
 
             assertSoftly(soft -> {
-                soft.assertThat(text).isEqualTo("(entities.content.stock < entities.content.minimumStock)");
+                soft.assertThat(text).isEqualTo("((entities.content.stock < entities.content.minimumStock AND EXISTS entities.content.stock AND EXISTS entities.content.minimumStock))");
                 soft.assertThat(params).isEmpty();
             });
         }
