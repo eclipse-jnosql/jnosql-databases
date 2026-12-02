@@ -19,6 +19,7 @@ import org.apache.hadoop.hbase.client.Get;
 import org.apache.hadoop.hbase.client.Result;
 import org.apache.hadoop.hbase.client.Table;
 import org.eclipse.jnosql.communication.Condition;
+import org.eclipse.jnosql.communication.ReferenceToken;
 import org.eclipse.jnosql.communication.Value;
 import org.eclipse.jnosql.communication.function.FunctionArgument;
 import org.eclipse.jnosql.communication.function.NativeFunction;
@@ -26,6 +27,7 @@ import org.eclipse.jnosql.communication.semistructured.CriteriaCondition;
 import org.eclipse.jnosql.communication.semistructured.CriteriaOperand;
 import org.eclipse.jnosql.communication.semistructured.DefaultDeleteQuery;
 import org.eclipse.jnosql.communication.semistructured.DefaultSelectQuery;
+import org.eclipse.jnosql.communication.semistructured.DefaultUpdateQuery;
 import org.eclipse.jnosql.communication.semistructured.Element;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.DisplayName;
@@ -147,6 +149,67 @@ class HBaseNativeFunctionRejectionTest {
                 soft.assertThat(captor.getValue()).hasSize(1);
                 soft.assertThat(captor.getValue().getFirst().getRow()).isEqualTo("OTAVIO".getBytes());
             });
+        }
+    }
+
+    private static Element calculated(String column, String name, FunctionArgument... arguments) {
+        return Element.of(column, NativeFunction.of(name, arguments));
+    }
+
+    private static FunctionArgument attribute(String name) {
+        return new FunctionArgument.AttributePath(name);
+    }
+
+    private static FunctionArgument number(Object value) {
+        return new FunctionArgument.ValueArgument(Value.of(value));
+    }
+
+    static Stream<Arguments> references() {
+        var reference = CriteriaCondition.eq(Element.of("_id", ReferenceToken.of("other")));
+        return Stream.of(
+                Arguments.of("row key reference", reference),
+                Arguments.of("AND group", CriteriaCondition.and(CriteriaCondition.eq(Element.of("_id", "a")), reference)),
+                Arguments.of("OR group", CriteriaCondition.or(reference, CriteriaCondition.eq(Element.of("_id", "a")))),
+                Arguments.of("NOT", reference.negate()));
+    }
+
+    static Stream<Arguments> assignments() {
+        return Stream.of(
+                Arguments.of("increment", List.of(calculated("stock", "ADD", attribute("stock"), number(1)))),
+                Arguments.of("subtraction", List.of(calculated("stock", "SUBTRACT", attribute("stock"), number(1)))),
+                Arguments.of("existing function", List.of(calculated("name", "UPPER", attribute("name")))),
+                Arguments.of("attribute reference", List.of(Element.of("a", ReferenceToken.of("b")))),
+                Arguments.of("reference inside a collection", List.of(Element.of("tags", List.of(ReferenceToken.of("b"))))),
+                Arguments.of("ordinary assignment next to a calculated one", List.of(Element.of("flag", true),
+                        calculated("stock", "ADD", attribute("stock"), number(1)))));
+    }
+
+    @Nested
+    @DisplayName("Given scalar operations")
+    class ScalarOperations {
+
+        @ParameterizedTest(name = "{0}")
+        @MethodSource("org.eclipse.jnosql.databases.hbase.communication.HBaseNativeFunctionRejectionTest#references")
+        @DisplayName("An attribute comparison issues no get, scan or delete")
+        void shouldRejectReferences(String name, CriteriaCondition condition) {
+            assertSoftly(soft -> {
+                soft.assertThatThrownBy(() -> manager.select(new DefaultSelectQuery(0, 0, "people", List.of(),
+                        List.of(), condition, false))).isInstanceOf(UnsupportedOperationException.class);
+                soft.assertThatThrownBy(() -> manager.delete(new DefaultDeleteQuery("people", condition, List.of())))
+                        .isInstanceOf(UnsupportedOperationException.class);
+            });
+            verifyNoInteractions(table);
+        }
+
+        @ParameterizedTest(name = "{0}")
+        @MethodSource("org.eclipse.jnosql.databases.hbase.communication.HBaseNativeFunctionRejectionTest#assignments")
+        @DisplayName("HBase increments are not arithmetic assignments, so a calculated update touches nothing")
+        void shouldRejectAssignments(String name, List<Element> sets) {
+            var query = new DefaultUpdateQuery("people", sets, CriteriaCondition.eq(Element.of("_id", "a")));
+
+            assertSoftly(soft -> soft.assertThatThrownBy(() -> manager.update(query))
+                    .isInstanceOf(UnsupportedOperationException.class));
+            verifyNoInteractions(table);
         }
     }
 }

@@ -17,6 +17,7 @@ package org.eclipse.jnosql.databases.couchbase.communication;
 import com.couchbase.client.java.json.JsonObject;
 import org.eclipse.jnosql.communication.Condition;
 import org.eclipse.jnosql.communication.TypeReference;
+import org.eclipse.jnosql.communication.driver.ReferenceTokens;
 import org.eclipse.jnosql.communication.driver.StringMatch;
 import org.eclipse.jnosql.communication.semistructured.CriteriaCondition;
 import org.eclipse.jnosql.communication.semistructured.Element;
@@ -24,6 +25,7 @@ import org.eclipse.jnosql.communication.semistructured.UpdateQuery;
 
 import java.util.ArrayList;
 import java.util.Collections;
+import java.util.HashSet;
 import java.util.List;
 import java.util.Objects;
 import java.util.stream.Collectors;
@@ -52,9 +54,15 @@ record N1QLUpdateQueryBuilder(UpdateQuery query, String database, String scope) 
                 .append(" AS ").append(alias);
 
         n1ql.append(" SET ");
+        requireSafeAssignments(query.sets());
+        var translator = N1QLNativeFunction.of(alias, params);
         String updates = query.sets().stream()
                 .map(element -> {
                     String name =  identifierOf(alias, element.name());
+                    var calculated = ReferenceTokens.calculated(element.value());
+                    if (calculated.isPresent()) {
+                        return name + " = " + translator.calculated(calculated.get());
+                    }
                     Object value = element.get();
                     String param = nextParam(params);
                     params.put(param, value);
@@ -73,8 +81,38 @@ record N1QLUpdateQueryBuilder(UpdateQuery query, String database, String scope) 
         return N1QLQuery.of(n1ql, params, Collections.emptyList());
     }
 
+    // SET evaluation order is not specified, so an assignment must not read an attribute assigned by another one
+    private static void requireSafeAssignments(List<Element> sets) {
+        var targets = new HashSet<String>();
+        boolean calculated = false;
+        for (Element set : sets) {
+            if (!targets.add(set.name())) {
+                throw new UnsupportedOperationException("The Couchbase driver does not support assigning the field "
+                        + set.name() + " more than once");
+            }
+            var content = ReferenceTokens.calculated(set.value());
+            if (content.isEmpty() && ReferenceTokens.contains(set.value())) {
+                throw new UnsupportedOperationException("The Couchbase driver does not support an attribute "
+                        + "reference inside the collection assigned to " + set.name());
+            }
+            calculated |= content.isPresent();
+        }
+        if (!calculated) {
+            return;
+        }
+        for (Element set : sets) {
+            var content = ReferenceTokens.calculated(set.value());
+            for (String attribute : N1QLNativeFunction.referencedAttributes(content.orElse(null))) {
+                if (!attribute.equals(set.name()) && targets.contains(attribute)) {
+                    throw new UnsupportedOperationException("The Couchbase driver does not support an assignment "
+                            + "that reads the attribute " + attribute + " assigned by the same update");
+                }
+            }
+        }
+    }
+
     private void condition(CriteriaCondition condition, String alias, StringBuilder n1ql, JsonObject params) {
-        if (condition.isNative()) {
+        if (condition.isNative() || N1QLNativeFunction.isReference(condition)) {
             n1ql.append(N1QLNativeFunction.convert(condition, alias, params));
             return;
         }

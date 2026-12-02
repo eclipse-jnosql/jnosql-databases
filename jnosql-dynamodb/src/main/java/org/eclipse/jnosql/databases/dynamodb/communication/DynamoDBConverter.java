@@ -85,6 +85,12 @@ class DynamoDBConverter {
         };
     }
 
+    static Object storable(Element element) {
+        Map<String, Object> holder = new HashMap<>();
+        feedJSON(holder).accept(element);
+        return holder.get(element.name());
+    }
+
     private static Map<String, Object> getMap(Object value) {
         Map<String, Object> subDocument = new HashMap<>();
         StreamSupport.stream(Iterable.class.cast(value).spliterator(),

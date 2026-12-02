@@ -18,6 +18,7 @@ import io.weaviate.client6.v1.api.collections.DataType;
 import io.weaviate.client6.v1.api.collections.query.Filter;
 import io.weaviate.client6.v1.api.collections.query.FilterOperand;
 import org.eclipse.jnosql.communication.TypeReference;
+import org.eclipse.jnosql.communication.driver.ReferenceTokens;
 import org.eclipse.jnosql.communication.semistructured.CriteriaCondition;
 
 import java.util.List;
@@ -45,6 +46,10 @@ final class WeaviateFilterConverter {
         if (criteria.isNative()) {
             throw new UnsupportedOperationException(
                     "The Weaviate driver does not support native functions in a metadata filter: property filters compare stored values only and have no scalar functions");
+        }
+        if (ReferenceTokens.contains(criteria.element().value())) {
+            throw new UnsupportedOperationException("Attribute references in predicates are not supported in the Weaviate driver: "
+                    + "property filters compare a property with a value");
         }
         return switch (criteria.condition()) {
             case AND -> Filter.and(children(criteria));

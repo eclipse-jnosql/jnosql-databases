@@ -43,6 +43,7 @@ import jakarta.data.Sort;
 import org.eclipse.jnosql.communication.CommunicationException;
 import org.eclipse.jnosql.communication.Value;
 import org.eclipse.jnosql.communication.ValueUtil;
+import org.eclipse.jnosql.communication.driver.ReferenceTokens;
 import org.eclipse.jnosql.communication.semistructured.CommunicationEntity;
 import org.eclipse.jnosql.communication.semistructured.Element;
 import org.eclipse.jnosql.communication.semistructured.SelectQuery;
@@ -93,7 +94,7 @@ final class QueryUtils {
     }
 
     static Update update(UpdateQuery updateQuery, String keyspace, CqlSession session, Duration duration) {
-
+        requireNoCalculatedAssignment(updateQuery);
         List<Assignment> assignments = new LinkedList<>();
 
         final BiConsumer<String, Term> valueConsumer = (name, value) ->
@@ -116,6 +117,20 @@ final class QueryUtils {
 
         return updateStart.set(assignments)
                 .where(Relations.createClause(updateQuery.where().orElse(null)));
+    }
+
+    /**
+     * CQL arithmetic assignments exist only for counter columns, which the driver cannot tell apart from regular
+     * columns, so calculated and reference assignments are rejected before any statement is built.
+     */
+    private static void requireNoCalculatedAssignment(UpdateQuery updateQuery) {
+        updateQuery.sets().forEach(element -> {
+            if (ReferenceTokens.calculated(element.value()).isPresent() || ReferenceTokens.contains(element.value())) {
+                throw new UnsupportedOperationException("Calculated assignments are not supported in the cassandra column "
+                        + "driver: counter increments are not general arithmetic and attribute references have no CQL "
+                        + "equivalent");
+            }
+        });
     }
 
     public static Select select(SelectQuery query, String keyspace) {

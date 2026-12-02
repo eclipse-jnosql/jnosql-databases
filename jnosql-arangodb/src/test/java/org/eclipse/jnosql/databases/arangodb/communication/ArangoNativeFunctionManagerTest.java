@@ -19,6 +19,7 @@ import com.arangodb.ArangoCursor;
 import com.arangodb.ArangoDB;
 import com.arangodb.ArangoDatabase;
 import org.eclipse.jnosql.communication.Condition;
+import org.eclipse.jnosql.communication.ReferenceToken;
 import org.eclipse.jnosql.communication.Value;
 import org.eclipse.jnosql.communication.function.FunctionArgument;
 import org.eclipse.jnosql.communication.function.NativeFunction;
@@ -252,6 +253,110 @@ class ArangoNativeFunctionManagerTest {
             assertThatThrownBy(() -> manager.update(
                     new DefaultUpdateQuery("person", List.of(Element.of("status", "x")), condition)))
                     .isInstanceOf(UnsupportedOperationException.class);
+            assertThat(touchedTheServer()).isFalse();
+        }
+    }
+
+    @Nested
+    @DisplayName("Given scalar operations and calculated updates")
+    class ScalarOperations {
+
+        static Stream<Arguments> scalar() {
+            return Stream.of(
+                    Arguments.of(CriteriaCondition.lt(Element.of("stock", ReferenceToken.of("minimumStock"))),
+                            "p.stock < p.minimumStock", Map.of()),
+                    Arguments.of(CriteriaCondition.of(function("MULTIPLY", attribute("price"), attribute("quantity")),
+                            Condition.GREATER_THAN, constant(1000)), "(p.price * p.quantity)", Map.of("nf", 1000)),
+                    Arguments.of(compare(function("CONCAT", attribute("firstName"), value(" ")), constant("Ota ")),
+                            "CONCAT(p.firstName, @nf)", Map.of("nf", " ", "nf_1", "Ota ")),
+                    Arguments.of(compare(function("LIKE", attribute("code"), value("ABC!_%"), value("!")), constant(true)),
+                            "p.code LIKE @nf", Map.of("nf", "ABC\\_%")));
+        }
+
+        @ParameterizedTest
+        @MethodSource("scalar")
+        @DisplayName("SELECT, COUNT and DELETE send the native AQL and its bind variables")
+        void shouldReachTheDriver(CriteriaCondition condition, String fragment, Map<String, Object> variables) {
+            manager.select(select(condition, false)).toList();
+            manager.count(select(condition, true));
+            manager.delete(new DefaultDeleteQuery("person", condition, List.of()));
+
+            var calls = requests();
+            assertSoftly(soft -> {
+                soft.assertThat(calls).hasSize(3);
+                calls.forEach(call -> {
+                    soft.assertThat(call.getArgument(0, String.class)).contains(fragment);
+                    soft.assertThat(call.getArgument(2, Map.class)).isEqualTo(variables);
+                });
+                soft.assertThat(calls.get(2).getArgument(0, String.class)).endsWith("REMOVE p IN person");
+            });
+        }
+
+        @Test
+        @DisplayName("A calculated UPDATE is one statement with its expressions and bind variables")
+        void shouldUpdateWithCalculatedAssignments() {
+            manager.update(new DefaultUpdateQuery("person", List.of(
+                    Element.of("stock", NativeFunction.of("SUBTRACT", attribute("stock"), value(1))),
+                    Element.of("name", NativeFunction.of("UPPER", attribute("name")))),
+                    CriteriaCondition.eq(Element.of("_id", "7"))));
+
+            assertSoftly(soft -> {
+                soft.assertThat(aql()).contains("UPDATE p WITH { stock: (IS_NUMBER(p.stock) ? (p.stock - @nf) : null), "
+                        + "name: (IS_STRING(p.name) ? UPPER(p.name) : null) } IN person");
+                soft.assertThat(variables()).containsEntry("nf", 1);
+            });
+        }
+
+        @Test
+        @DisplayName("An ordinary UPDATE keeps its bind variables and no expression")
+        void shouldKeepOrdinaryUpdate() {
+            manager.update(new DefaultUpdateQuery("person", List.of(Element.of("status", "x")),
+                    CriteriaCondition.eq(Element.of("age", 1))));
+
+            assertSoftly(soft -> {
+                soft.assertThat(aql()).contains("UPDATE p WITH { status: @status } IN person");
+                soft.assertThat(variables()).containsEntry("status", "x");
+            });
+        }
+
+        static Stream<CriteriaCondition> rejectedConditions() {
+            return Stream.of(
+                    compare(function("DIVIDE", attribute("a"), value(0)), constant(1)),
+                    compare(function("LIKE", attribute("a"), attribute("b"), value("!")), constant(true)),
+                    CriteriaCondition.in(Element.of("a", List.of(ReferenceToken.of("b")))));
+        }
+
+        @ParameterizedTest
+        @MethodSource("rejectedConditions")
+        @DisplayName("A rejected scalar predicate never reaches the driver in any operation")
+        void shouldRejectBeforeRequest(CriteriaCondition condition) {
+            assertSoftly(soft -> {
+                soft.assertThatThrownBy(() -> manager.select(select(condition, false)))
+                        .isInstanceOf(UnsupportedOperationException.class);
+                soft.assertThatThrownBy(() -> manager.count(select(condition, true)))
+                        .isInstanceOf(UnsupportedOperationException.class);
+                soft.assertThatThrownBy(() -> manager.delete(new DefaultDeleteQuery("person", condition, List.of())))
+                        .isInstanceOf(UnsupportedOperationException.class);
+                soft.assertThatThrownBy(() -> manager.update(new DefaultUpdateQuery("person",
+                        List.of(Element.of("status", "x")), condition)))
+                        .isInstanceOf(UnsupportedOperationException.class);
+            });
+            assertThat(touchedTheServer()).isFalse();
+        }
+
+        static Stream<List<Element>> rejectedAssignments() {
+            return Stream.of(
+                    List.of(Element.of("a", 1), Element.of("a", ReferenceToken.of("b"))),
+                    List.of(Element.of("a", 1), Element.of("b", NativeFunction.of("REVERSE", attribute("b")))),
+                    List.of(Element.of("a", List.of(ReferenceToken.of("b")))));
+        }
+
+        @ParameterizedTest
+        @MethodSource("rejectedAssignments")
+        @DisplayName("One invalid assignment rejects the whole UPDATE before any mutation")
+        void shouldRejectAssignmentsBeforeMutation(List<Element> sets) {
+            assertThatThrownBy(() -> manager.update(new DefaultUpdateQuery("person", sets,
+                    CriteriaCondition.eq(Element.of("age", 1))))).isInstanceOf(UnsupportedOperationException.class);
             assertThat(touchedTheServer()).isFalse();
         }
     }

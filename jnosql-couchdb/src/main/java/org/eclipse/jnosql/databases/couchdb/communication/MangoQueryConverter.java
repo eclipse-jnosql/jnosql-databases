@@ -24,6 +24,7 @@ import jakarta.json.JsonArrayBuilder;
 import jakarta.json.JsonObject;
 import jakarta.json.JsonObjectBuilder;
 import org.eclipse.jnosql.communication.Value;
+import org.eclipse.jnosql.communication.driver.ReferenceTokens;
 import org.eclipse.jnosql.communication.ValueUtil;
 import org.eclipse.jnosql.communication.semistructured.CriteriaCondition;
 import org.eclipse.jnosql.communication.semistructured.Element;
@@ -88,6 +89,10 @@ final class MangoQueryConverter implements Function<SelectQuery, JsonObject> {
             throw new UnsupportedOperationException(
                     "The CouchDB driver does not support native functions in a predicate: Mango selectors have "
                     + "no scalar functions, and views or client-side filtering are not used");
+        }
+        if (ReferenceTokens.contains(condition.element().value())) {
+            throw new UnsupportedOperationException("Attribute references in predicates are not supported in the CouchDB driver: "
+                    + "a Mango selector compares a field with a JSON value");
         }
         Element document = condition.element();
         String name = document.name();

@@ -59,7 +59,7 @@ final class InfluxDBQueryConverter {
     }
 
     private static String condition(CriteriaCondition condition, Map<String, Object> parameters) {
-        if (condition.isNative()) {
+        if (condition.isNative() || InfluxDBNativeFunction.isReference(condition)) {
             return InfluxDBNativeFunction.convert(condition, InfluxDBQueryConverter::identifier,
                     value -> parameter("", value, parameters));
         }
