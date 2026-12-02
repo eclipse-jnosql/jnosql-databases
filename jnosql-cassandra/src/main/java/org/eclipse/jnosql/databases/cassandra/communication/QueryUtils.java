@@ -124,7 +124,7 @@ final class QueryUtils {
      * columns, so calculated and reference assignments are rejected before any statement is built.
      */
     private static void requireNoCalculatedAssignment(UpdateQuery updateQuery) {
-        updateQuery.sets().forEach(element -> {
+        updateQuery.set().forEach(element -> {
             if (ReferenceTokens.calculated(element.value()).isPresent() || ReferenceTokens.contains(element.value())) {
                 throw new UnsupportedOperationException("Calculated assignments are not supported in the cassandra column "
                         + "driver: counter increments are not general arithmetic and attribute references have no CQL "
