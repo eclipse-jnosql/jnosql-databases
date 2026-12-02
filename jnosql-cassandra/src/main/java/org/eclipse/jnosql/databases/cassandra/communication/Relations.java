@@ -21,6 +21,7 @@ import org.eclipse.jnosql.communication.Condition;
 import org.eclipse.jnosql.communication.TypeReference;
 import org.eclipse.jnosql.communication.Value;
 import org.eclipse.jnosql.communication.ValueUtil;
+import org.eclipse.jnosql.communication.driver.ReferenceTokens;
 import org.eclipse.jnosql.communication.semistructured.CriteriaCondition;
 import org.eclipse.jnosql.communication.semistructured.Element;
 
@@ -86,7 +87,8 @@ final class Relations {
 
     /**
      * CQL restrictions apply to columns only. Scalar functions on a column in a WHERE clause would need a
-     * user-defined function or ALLOW FILTERING, so a native function predicate is rejected before any statement is built.
+     * user-defined function or ALLOW FILTERING, and CQL cannot compare a column with another column, so a native
+     * function predicate or an attribute reference is rejected before any statement is built.
      */
     private static void requireNoNativeFunction(CriteriaCondition condition) {
         if (condition.isNative()) {
@@ -98,6 +100,9 @@ final class Relations {
                     .forEach(Relations::requireNoNativeFunction);
         } else if (Condition.NOT.equals(type)) {
             requireNoNativeFunction(condition.element().get(CriteriaCondition.class));
+        } else if (ReferenceTokens.contains(condition.element().value())) {
+            throw new UnsupportedOperationException("Attribute references in predicates are not supported in the "
+                    + "cassandra column driver: CQL cannot compare a column with another column");
         }
     }
 
