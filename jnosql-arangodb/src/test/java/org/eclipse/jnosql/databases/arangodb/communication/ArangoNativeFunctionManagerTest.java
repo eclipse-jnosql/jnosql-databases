@@ -278,7 +278,7 @@ class ArangoNativeFunctionManagerTest {
         void shouldReachTheDriver(CriteriaCondition condition, String fragment, Map<String, Object> variables) {
             manager.select(select(condition, false)).toList();
             manager.count(select(condition, true));
-            manager.delete(new DefaultDeleteQuery("person", condition, List.of()));
+            manager.delete(NativeFunctionQueries.delete("person", condition, List.of()));
 
             var calls = requests();
             assertSoftly(soft -> {
@@ -294,7 +294,7 @@ class ArangoNativeFunctionManagerTest {
         @Test
         @DisplayName("A calculated UPDATE is one statement with its expressions and bind variables")
         void shouldUpdateWithCalculatedAssignments() {
-            manager.update(new DefaultUpdateQuery("person", List.of(
+            manager.update(NativeFunctionQueries.update("person", List.of(
                     Element.of("stock", NativeFunction.of("SUBTRACT", attribute("stock"), value(1))),
                     Element.of("name", NativeFunction.of("UPPER", attribute("name")))),
                     CriteriaCondition.eq(Element.of("_id", "7"))));
@@ -309,7 +309,7 @@ class ArangoNativeFunctionManagerTest {
         @Test
         @DisplayName("An ordinary UPDATE keeps its bind variables and no expression")
         void shouldKeepOrdinaryUpdate() {
-            manager.update(new DefaultUpdateQuery("person", List.of(Element.of("status", "x")),
+            manager.update(NativeFunctionQueries.update("person", List.of(Element.of("status", "x")),
                     CriteriaCondition.eq(Element.of("age", 1))));
 
             assertSoftly(soft -> {
@@ -334,9 +334,9 @@ class ArangoNativeFunctionManagerTest {
                         .isInstanceOf(UnsupportedOperationException.class);
                 soft.assertThatThrownBy(() -> manager.count(select(condition, true)))
                         .isInstanceOf(UnsupportedOperationException.class);
-                soft.assertThatThrownBy(() -> manager.delete(new DefaultDeleteQuery("person", condition, List.of())))
+                soft.assertThatThrownBy(() -> manager.delete(NativeFunctionQueries.delete("person", condition, List.of())))
                         .isInstanceOf(UnsupportedOperationException.class);
-                soft.assertThatThrownBy(() -> manager.update(new DefaultUpdateQuery("person",
+                soft.assertThatThrownBy(() -> manager.update(NativeFunctionQueries.update("person",
                         List.of(Element.of("status", "x")), condition)))
                         .isInstanceOf(UnsupportedOperationException.class);
             });
@@ -354,7 +354,7 @@ class ArangoNativeFunctionManagerTest {
         @MethodSource("rejectedAssignments")
         @DisplayName("One invalid assignment rejects the whole UPDATE before any mutation")
         void shouldRejectAssignmentsBeforeMutation(List<Element> sets) {
-            assertThatThrownBy(() -> manager.update(new DefaultUpdateQuery("person", sets,
+            assertThatThrownBy(() -> manager.update(NativeFunctionQueries.update("person", sets,
                     CriteriaCondition.eq(Element.of("age", 1))))).isInstanceOf(UnsupportedOperationException.class);
             assertThat(touchedTheServer()).isFalse();
         }
