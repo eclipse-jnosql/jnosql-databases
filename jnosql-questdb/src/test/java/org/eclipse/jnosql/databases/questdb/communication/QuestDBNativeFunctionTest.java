@@ -23,7 +23,7 @@ import org.eclipse.jnosql.communication.function.NativeFunction;
 import org.eclipse.jnosql.communication.semistructured.CriteriaCondition;
 import org.eclipse.jnosql.communication.semistructured.CriteriaOperand;
 import org.eclipse.jnosql.communication.semistructured.DefaultSelectQuery;
-import org.eclipse.jnosql.communication.semistructured.DefaultUpdateQuery;
+import org.eclipse.jnosql.communication.semistructured.NativeFunctionQueries;
 import org.eclipse.jnosql.communication.semistructured.Element;
 import org.eclipse.jnosql.communication.semistructured.SelectQuery;
 import org.junit.jupiter.api.DisplayName;
@@ -280,7 +280,7 @@ class QuestDBNativeFunctionTest {
     }
 
     private static Rendered update(List<Element> sets, CriteriaCondition condition) {
-        var query = QuestDBQueryConverter.update(new DefaultUpdateQuery(TABLE, sets, condition));
+        var query = QuestDBQueryConverter.update(NativeFunctionQueries.update(TABLE, sets, condition));
         return new Rendered(query.statement(), query.parameters());
     }
 
