@@ -14,6 +14,13 @@
  */
 package org.eclipse.jnosql.databases.weaviate.communication;
 
+import org.eclipse.jnosql.mapping.vector.VectorSelectQuery;
+import org.eclipse.jnosql.mapping.vector.DenseVector;
+import java.util.List;
+import org.eclipse.jnosql.communication.semistructured.DefaultDeleteQuery;
+import org.eclipse.jnosql.communication.semistructured.DefaultSelectQuery;
+import org.eclipse.jnosql.communication.semistructured.DefaultUpdateQuery;
+import org.eclipse.jnosql.communication.ReferenceToken;
 import org.eclipse.jnosql.communication.Condition;
 import org.eclipse.jnosql.communication.Value;
 import org.eclipse.jnosql.communication.function.FunctionArgument;
@@ -32,6 +39,8 @@ import org.junit.jupiter.params.provider.ValueSource;
 import java.util.Optional;
 import java.util.stream.Stream;
 
+import static org.mockito.Mockito.verifyNoInteractions;
+import static org.mockito.Mockito.mock;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.assertj.core.api.SoftAssertions.assertSoftly;
@@ -117,5 +126,70 @@ class WeaviateNativeFunctionRejectionTest {
 
             assertSoftly(soft -> soft.assertThat(WeaviateFilterConverter.convert(Optional.of(condition), SCHEMA)).isPresent());
         }
+    }
+
+    private static Element calculatedSet(String column, String name, FunctionArgument... arguments) {
+        return Element.of(column, NativeFunction.of(name, arguments));
+    }
+
+    static Stream<Arguments> references() {
+        var plain = CriteriaCondition.eq(Element.of("year", 1));
+        var reference = CriteriaCondition.lt(Element.of("year", ReferenceToken.of("minimumYear")));
+        return Stream.of(
+                Arguments.of("EQUALS", CriteriaCondition.eq(Element.of("year", ReferenceToken.of("minimumYear")))),
+                Arguments.of("LESSER_THAN", reference),
+                Arguments.of("GREATER_EQUALS_THAN",
+                        CriteriaCondition.gte(Element.of("year", ReferenceToken.of("minimumYear")))),
+                Arguments.of("IN", CriteriaCondition.in(Element.of("year", List.of(ReferenceToken.of("a"))))),
+                Arguments.of("BETWEEN", CriteriaCondition.between(Element.of("year",
+                        List.of(ReferenceToken.of("low"), 10)))),
+                Arguments.of("AND group", CriteriaCondition.and(plain, reference)),
+                Arguments.of("OR group", CriteriaCondition.or(reference, plain)),
+                Arguments.of("NOT", reference.negate()));
+    }
+
+    static Stream<Arguments> assignments() {
+        var year = new FunctionArgument.AttributePath("year");
+        var one = new FunctionArgument.ValueArgument(Value.of(1));
+        return Stream.of(
+                Arguments.of("subtraction", List.of(calculatedSet("year", "SUBTRACT", year, one))),
+                Arguments.of("addition", List.of(calculatedSet("year", "ADD", year, one))),
+                Arguments.of("existing function", List.of(calculatedSet("title", "UPPER",
+                        new FunctionArgument.AttributePath("title")))),
+                Arguments.of("concatenation", List.of(calculatedSet("title", "CONCAT",
+                        new FunctionArgument.AttributePath("title"), new FunctionArgument.ValueArgument(Value.of("x"))))),
+                Arguments.of("attribute reference", List.of(Element.of("a", ReferenceToken.of("b")))),
+                Arguments.of("reference inside a collection", List.of(Element.of("tags", List.of(ReferenceToken.of("b"))))),
+                Arguments.of("ordinary next to calculated", List.of(Element.of("flag", true),
+                        calculatedSet("year", "ADD", year, one))));
+    }
+
+    @Nested
+    @DisplayName("Given scalar operations")
+    class ScalarOperations {
+
+        private final io.weaviate.client6.v1.api.WeaviateClient client = mock(io.weaviate.client6.v1.api.WeaviateClient.class);
+        private final WeaviateVectorManager manager = new WeaviateVectorManager(client, "library",
+                WeaviateCollectionSettings.DEFAULT);
+
+        @ParameterizedTest(name = "{0}")
+        @MethodSource("org.eclipse.jnosql.databases.weaviate.communication.WeaviateNativeFunctionRejectionTest#references")
+        @DisplayName("An attribute comparison is rejected by the filter converter")
+        void shouldRejectInFilter(String name, CriteriaCondition condition) {
+            assertSoftly(soft -> soft.assertThatThrownBy(() -> WeaviateFilterConverter.convert(Optional.of(condition), SCHEMA))
+                    .isInstanceOf(UnsupportedOperationException.class).hasMessageContaining("Attribute references"));
+        }
+
+        @ParameterizedTest(name = "{0}")
+        @MethodSource("org.eclipse.jnosql.databases.weaviate.communication.WeaviateNativeFunctionRejectionTest#assignments")
+        @DisplayName("A calculated assignment is rejected before any client request")
+        void shouldRejectAssignments(String name, List<Element> sets) {
+            var query = new DefaultUpdateQuery("books", sets, CriteriaCondition.eq(Element.of("id", 1)));
+
+            assertSoftly(soft -> soft.assertThatThrownBy(() -> manager.update(query))
+                    .isInstanceOf(UnsupportedOperationException.class));
+            verifyNoInteractions(client);
+        }
+
     }
 }
