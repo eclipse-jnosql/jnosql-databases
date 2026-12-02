@@ -186,13 +186,17 @@ final class Neo4JNativeFunction {
     }
 
     private static Object value(FunctionArgument argument) {
-        return switch (argument) {
-            case FunctionArgument.Literal literal -> literal.value();
-            case FunctionArgument.ValueArgument value -> value.value().get();
-            case FunctionArgument.EvaluableArgument nested -> nested.function().get();
-            default -> throw new UnsupportedOperationException("The " + DATABASE + " driver only supports a value "
+        if (argument instanceof FunctionArgument.Literal literal) {
+            return literal.value();
+        }
+        if (argument instanceof FunctionArgument.ValueArgument value) {
+            return value.value().get();
+        }
+        if (argument instanceof FunctionArgument.EvaluableArgument nested) {
+            return nested.function().get();
+        }
+        throw new UnsupportedOperationException("The " + DATABASE + " driver only supports a value "
                     + "as the pattern and the escape of LIKE ESCAPE");
-        };
     }
 
     private String equality(CriteriaOperand left, CriteriaOperand right) {
@@ -249,11 +253,14 @@ final class Neo4JNativeFunction {
     }
 
     private String expression(CriteriaOperand operand) {
-        return switch (operand) {
-            case CriteriaOperand.Attribute attribute -> property.apply(attribute.name());
-            case CriteriaOperand.Constant constant -> constantExpression(constant);
-            case CriteriaOperand.Function function -> value(function.function());
-        };
+        if (operand instanceof CriteriaOperand.Attribute attribute) {
+            return property.apply(attribute.name());
+        }
+        if (operand instanceof CriteriaOperand.Constant constant) {
+            return constantExpression(constant);
+        }
+        var function = (CriteriaOperand.Function) operand;
+        return value(function.function());
     }
 
     private String value(NativeFunction function) {
@@ -360,23 +367,26 @@ final class Neo4JNativeFunction {
     }
 
     private String argument(FunctionSignature function, int index, ArgumentType type, FunctionArgument argument) {
-        return switch (argument) {
-            case FunctionArgument.AttributePath path -> property.apply(path.path());
-            case FunctionArgument.NativeArgument nested -> function(nested.function());
-            case FunctionArgument.Literal literal -> constant(function, index, type, literal.value());
-            case FunctionArgument.ValueArgument value -> constant(function, index, type, value.value().get());
-            case FunctionArgument.EvaluableArgument nested -> constant(function, index, type,
-                    nested.function().get());
+        if (argument instanceof FunctionArgument.AttributePath path) {
+            return property.apply(path.path());
+        }
+        if (argument instanceof FunctionArgument.NativeArgument nested) {
+            return function(nested.function());
+        }
+        if (argument instanceof FunctionArgument.Literal literal) {
+            return constant(function, index, type, literal.value());
+        }
+        if (argument instanceof FunctionArgument.ValueArgument value) {
+            return constant(function, index, type, value.value().get());
+        }
+        if (argument instanceof FunctionArgument.EvaluableArgument nested) {
+            return constant(function, index, type, nested.function().get());
         }
         if (argument instanceof FunctionArgument.NamedParameter parameter) {
-            throw new IllegalStateException(
-                    "Unbound parameter :" + parameter.name() + " in " + function.name());
+            throw new IllegalStateException("Unbound parameter :" + parameter.name() + " in " + function.name());
         }
-        if (argument instanceof FunctionArgument.PositionalParameter parameter) {
-            throw new IllegalStateException(
-                    "Unbound parameter ?" + parameter.position() + " in " + function.name());
-        }
-        throw new IllegalStateException("Unexpected " + argument);
+        var parameter = (FunctionArgument.PositionalParameter) argument;
+        throw new IllegalStateException("Unbound parameter ?" + parameter.position() + " in " + function.name());
     }
 
     private String constant(FunctionSignature function, int index, ArgumentType type, Object value) {
