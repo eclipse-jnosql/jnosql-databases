@@ -179,6 +179,7 @@ class HBaseNativeFunctionRejectionTest {
                 Arguments.of("subtraction", List.of(calculated("stock", "SUBTRACT", attribute("stock"), number(1)))),
                 Arguments.of("existing function", List.of(calculated("name", "UPPER", attribute("name")))),
                 Arguments.of("attribute reference", List.of(Element.of("a", ReferenceToken.of("b")))),
+                Arguments.of("reference inside a collection", List.of(Element.of("tags", List.of(ReferenceToken.of("b"))))),
                 Arguments.of("ordinary assignment next to a calculated one", List.of(Element.of("flag", true),
                         calculated("stock", "ADD", attribute("stock"), number(1)))));
     }
