@@ -16,11 +16,15 @@ package org.eclipse.jnosql.databases.oracle.communication;
 
 import oracle.nosql.driver.values.FieldValue;
 import org.eclipse.jnosql.communication.Condition;
+import org.eclipse.jnosql.communication.ReferenceToken;
 import org.eclipse.jnosql.communication.ValueUtil;
+import org.eclipse.jnosql.communication.driver.ReferenceTokens;
 import org.eclipse.jnosql.communication.function.ArgumentType;
 import org.eclipse.jnosql.communication.function.FunctionArgument;
+import org.eclipse.jnosql.communication.function.FunctionSignature;
 import org.eclipse.jnosql.communication.function.NativeFunction;
 import org.eclipse.jnosql.communication.function.ResultType;
+import org.eclipse.jnosql.communication.function.ScalarOperation;
 import org.eclipse.jnosql.communication.function.StandardFunction;
 import org.eclipse.jnosql.communication.semistructured.CriteriaCondition;
 import org.eclipse.jnosql.communication.semistructured.CriteriaOperand;
@@ -47,6 +51,19 @@ import static org.eclipse.jnosql.databases.oracle.communication.TableCreationCon
  * </ul>
  * {@code LENGTH}, {@code LEFT} and {@code RIGHT} count Unicode code points and {@code LOWER} and {@code UPPER}
  * use the full Unicode case mapping, as the shared contract requires.
+ * <p>
+ * The scalar operations reuse the same translation:
+ * <ul>
+ *     <li>an attribute-to-attribute comparison ({@link ReferenceToken}) is a validated attribute path, never a
+ *     variable;</li>
+ *     <li>{@code ADD}, {@code SUBTRACT}, {@code MULTIPLY}, {@code DIVIDE}, {@code NEGATE} and {@code POSITIVE} are
+ *     parenthesized SQL operators, and a stored operand that is not a number makes the result null. Integer
+ *     arithmetic overflow wraps silently instead of failing as the Java contract does;</li>
+ *     <li>{@code CONCAT} uses {@code concat}, and a stored operand that is not a string makes the result null;</li>
+ *     <li>{@code LIKE ... ESCAPE} binds a regular expression built by the driver for {@code regex_like}, so the
+ *     pattern and the escape must be values;</li>
+ *     <li>calculated {@code UPDATE} assignments are not supported, see {@code DefaultOracleNoSQLDocumentManager}.</li>
+ * </ul>
  */
 final class OracleNativeFunction {
 
@@ -100,6 +117,19 @@ final class OracleNativeFunction {
         }
     }
 
+    /**
+     * Checks whether an ordinary predicate compares an attribute with another attribute.
+     *
+     * @param condition the condition
+     * @return {@code true} when the value of the predicate has a {@link ReferenceToken}
+     */
+    static boolean isReference(CriteriaCondition condition) {
+        return switch (condition.condition()) {
+            case AND, OR, NOT, IGNORE_CASE -> false;
+            default -> !condition.isNative() && ReferenceTokens.contains(condition.element().value());
+        };
+    }
+
     private Sql predicate(CriteriaCondition condition) {
         var left = condition.leftOperand();
         var right = condition.rightOperand();
@@ -119,6 +149,14 @@ final class OracleNativeFunction {
     }
 
     private Sql equality(CriteriaOperand left, CriteriaOperand right) {
+        if (left instanceof CriteriaOperand.Function function
+                && ScalarOperation.find(function.function().name()).filter(ScalarOperation.LIKE::equals).isPresent()) {
+            if (right instanceof CriteriaOperand.Constant constant && Boolean.TRUE.equals(constant.value().get())) {
+                return function(function.function());
+            }
+            throw new UnsupportedOperationException("The " + DATABASE + " driver only supports LIKE ESCAPE as a "
+                    + "predicate that must be true");
+        }
         if (isNull(right)) {
             return nullEquality(expression(left));
         }
@@ -139,7 +177,7 @@ final class OracleNativeFunction {
 
     private Sql like(CriteriaOperand left, CriteriaOperand right) {
         if (left instanceof CriteriaOperand.Function function
-                && StandardFunction.find(function.function().name()).map(StandardFunction::result)
+                && function.function().signature().map(FunctionSignature::result)
                 .filter(result -> result != ResultType.STRING).isPresent()) {
             throw new UnsupportedOperationException("The " + DATABASE + " driver does not support LIKE on the "
                     + "numeric result of native " + function.function().name());
@@ -164,6 +202,10 @@ final class OracleNativeFunction {
 
     private CriteriaOperand.Constant constant(CriteriaOperand operand, String predicate) {
         if (operand instanceof CriteriaOperand.Constant constant) {
+            if (ReferenceTokens.contains(constant.value())) {
+                throw new UnsupportedOperationException("The " + DATABASE + " driver does not support " + predicate
+                        + " with an attribute reference");
+            }
             return constant;
         }
         throw new UnsupportedOperationException("The " + DATABASE + " driver does not support " + predicate
@@ -177,16 +219,36 @@ final class OracleNativeFunction {
     private Sql expression(CriteriaOperand operand) {
         return switch (operand) {
             case CriteriaOperand.Attribute attribute -> Sql.of(attribute(attribute.name()), false);
-            case CriteriaOperand.Constant constant -> parameter(ValueUtil.convert(constant.value()));
-            case CriteriaOperand.Function function -> function(function.function());
+            case CriteriaOperand.Constant constant -> constantExpression(constant);
+            case CriteriaOperand.Function function -> value(function);
         };
     }
 
+    private Sql value(CriteriaOperand.Function operand) {
+        if (ScalarOperation.find(operand.function().name()).filter(ScalarOperation.LIKE::equals).isPresent()) {
+            throw new UnsupportedOperationException("The " + DATABASE + " driver only supports LIKE ESCAPE as a "
+                    + "predicate that must be true");
+        }
+        return function(operand.function());
+    }
+
+    private Sql constantExpression(CriteriaOperand.Constant constant) {
+        var calculated = ReferenceTokens.calculated(constant.value());
+        if (calculated.isPresent() && calculated.get() instanceof ReferenceToken reference) {
+            return Sql.of(attribute(reference.value()), false);
+        }
+        if (ReferenceTokens.contains(constant.value())) {
+            throw new UnsupportedOperationException("The " + DATABASE + " driver does not support an attribute "
+                    + "reference inside a collection");
+        }
+        return parameter(ValueUtil.convert(constant.value()));
+    }
+
     private Sql function(NativeFunction function) {
-        var standard = StandardFunction.find(function.name()).orElseThrow(() -> new UnsupportedOperationException(
+        var signature = function.signature().orElseThrow(() -> new UnsupportedOperationException(
                 "The " + DATABASE + " driver does not support the native function " + function.name()));
         var arguments = function.arguments();
-        var types = standard.parameters();
+        var types = signature.parameters();
         var rendered = new Sql[arguments.size()];
         boolean nullResult = false;
         for (int index = 0; index < rendered.length; index++) {
@@ -194,19 +256,99 @@ final class OracleNativeFunction {
             if (isNullConstant(argument)) {
                 nullResult = true;
             }
-            rendered[index] = argument(standard, index, types.get(index), argument);
+            rendered[index] = signature == ScalarOperation.LIKE && index > 0 ? null
+                    : argument(signature, index, types.get(index), argument);
+        }
+        if (signature == ScalarOperation.LIKE) {
+            return likeEscape(rendered[0], arguments, nullResult);
         }
         if (nullResult) {
             return Sql.of("null", true);
         }
         var text = rendered[0];
-        return switch (standard) {
+        if (signature == ScalarOperation.DIVIDE && isZero(value(arguments.get(1)))) {
+            throw new UnsupportedOperationException("The " + DATABASE + " driver does not support a division by "
+                    + "zero because the database fails instead of returning a value");
+        }
+        if (signature instanceof ScalarOperation operation) {
+            return scalar(operation, rendered);
+        }
+        return switch ((StandardFunction) signature) {
             case ABS -> Sql.compose(false, "abs(", text, ")");
             case LOWER -> guarded(text, "lower(", text, ")");
             case UPPER -> guarded(text, "upper(", text, ")");
             case LENGTH -> guarded(text, "length(", text, ")");
             case LEFT -> guarded(text, left(text, rendered[1]));
             case RIGHT -> guarded(text, right(text, rendered[1]));
+        };
+    }
+
+    private static Sql scalar(ScalarOperation operation, Sql[] rendered) {
+        return switch (operation) {
+            case ADD -> Sql.compose(false, "(", rendered[0], " + ", rendered[1], ")");
+            case SUBTRACT -> Sql.compose(false, "(", rendered[0], " - ", rendered[1], ")");
+            case MULTIPLY -> Sql.compose(false, "(", rendered[0], " * ", rendered[1], ")");
+            case DIVIDE -> Sql.compose(false, "(", rendered[0], " / ", rendered[1], ")");
+            case NEGATE -> Sql.compose(false, "(-", rendered[0], ")");
+            case POSITIVE -> Sql.compose(false, "(", rendered[0], " * 1)");
+            case CONCAT -> concat(rendered[0], rendered[1]);
+            case LIKE -> throw new UnsupportedOperationException("LIKE is translated with its escape character");
+        };
+    }
+
+    private static Sql concat(Sql first, Sql second) {
+        var body = Sql.compose(true, "concat(", first, ", ", second, ")");
+        var conditions = new ArrayList<Object>();
+        for (Sql operand : List.of(first, second)) {
+            if (!operand.string()) {
+                conditions.add(conditions.isEmpty() ? "" : " AND ");
+                conditions.add(operand);
+                conditions.add(" IS OF TYPE (ONLY STRING)");
+            }
+        }
+        if (conditions.isEmpty()) {
+            return body;
+        }
+        var guard = new ArrayList<Object>();
+        guard.add("CASE WHEN ");
+        guard.addAll(conditions);
+        guard.add(" THEN ");
+        guard.add(body);
+        guard.add(" ELSE null END");
+        return Sql.compose(true, guard.toArray());
+    }
+
+    private Sql likeEscape(Sql input, List<FunctionArgument> arguments, boolean nullResult) {
+        if (isStored(arguments.get(1)) || isStored(arguments.get(2))) {
+            throw new UnsupportedOperationException("The " + DATABASE + " driver only supports LIKE ESCAPE with a "
+                    + "pattern and an escape that are values");
+        }
+        if (nullResult) {
+            return Sql.of("null", true);
+        }
+        var pattern = value(arguments.get(1));
+        var escape = value(arguments.get(2));
+        if (!(pattern instanceof String text) || !(escape instanceof String escapeText)) {
+            throw new IllegalArgumentException("Invalid argument type for LIKE: the pattern and the escape must be strings");
+        }
+        var regex = OracleNoSqlLikeConverter.INSTANCE.convert(text, escapeText);
+        return Sql.compose(false, "regex_like(", guarded(input, input), ", ", parameter(regex), ")");
+    }
+
+    private static boolean isZero(Object value) {
+        return value instanceof Number number && new java.math.BigDecimal(number.toString()).signum() == 0;
+    }
+
+    private static boolean isStored(FunctionArgument argument) {
+        return argument instanceof FunctionArgument.AttributePath || argument instanceof FunctionArgument.NativeArgument;
+    }
+
+    private static Object value(FunctionArgument argument) {
+        return switch (argument) {
+            case FunctionArgument.Literal literal -> literal.value();
+            case FunctionArgument.ValueArgument value -> value.value().get();
+            case FunctionArgument.EvaluableArgument nested -> nested.function().get();
+            default -> null;
         };
     }
 
@@ -241,13 +383,14 @@ final class OracleNativeFunction {
         };
     }
 
-    private Sql argument(StandardFunction function, int index, ArgumentType type, FunctionArgument argument) {
+    private Sql argument(FunctionSignature function, int index, ArgumentType type, FunctionArgument argument) {
         return switch (argument) {
             case FunctionArgument.AttributePath path -> {
                 if (type == ArgumentType.INTEGER) {
                     throw unsupportedLength(function);
                 }
-                yield Sql.of(attribute(path.path()), false);
+                var stored = Sql.of(attribute(path.path()), false);
+                yield type == ArgumentType.NUMERIC && function instanceof ScalarOperation ? numericGuard(stored) : stored;
             }
             case FunctionArgument.NativeArgument nested -> {
                 if (type == ArgumentType.INTEGER
@@ -267,13 +410,13 @@ final class OracleNativeFunction {
         };
     }
 
-    private static UnsupportedOperationException unsupportedLength(StandardFunction function) {
+    private static UnsupportedOperationException unsupportedLength(FunctionSignature function) {
         return new UnsupportedOperationException("The " + DATABASE + " driver does not support native "
                 + function.name() + " with a length that depends on a stored attribute: only a value or LENGTH is "
                 + "accepted because a negative length cannot be rejected by the database");
     }
 
-    private Sql constant(StandardFunction function, int index, ArgumentType type, Object value) {
+    private Sql constant(FunctionSignature function, int index, ArgumentType type, Object value) {
         if (value != null && !type.accepts(value)) {
             throw new IllegalArgumentException("Invalid argument type for " + function.name() + " at position "
                     + (index + 1) + ": expected " + type + " but found " + value.getClass().getName());
@@ -281,10 +424,13 @@ final class OracleNativeFunction {
         if (type == ArgumentType.INTEGER && value != null) {
             return Sql.of(Integer.toString(length(function, value)), true);
         }
+        if (type == ArgumentType.NUMERIC && function instanceof ScalarOperation && value != null) {
+            return parameter(numeric(value));
+        }
         return parameter(value);
     }
 
-    private static int length(StandardFunction function, Object value) {
+    private static int length(FunctionSignature function, Object value) {
         if (value instanceof BigInteger big) {
             if (big.signum() < 0) {
                 throw negative(function, value);
@@ -298,9 +444,26 @@ final class OracleNativeFunction {
         return number > Integer.MAX_VALUE ? Integer.MAX_VALUE : (int) number;
     }
 
-    private static IllegalArgumentException negative(StandardFunction function, Object value) {
+    private static IllegalArgumentException negative(FunctionSignature function, Object value) {
         return new IllegalArgumentException("Invalid argument value for " + function.name()
                 + " at position 2: the length must not be negative but was " + value);
+    }
+
+    private static Object numeric(Object value) {
+        if (value instanceof BigInteger big) {
+            if (big.bitLength() > 63) {
+                throw new UnsupportedOperationException("The " + DATABASE + " driver does not support the integer "
+                        + value + " because it does not fit in 64 bits");
+            }
+            return big.longValue();
+        }
+        return value;
+    }
+
+    // a stored value that is not a number must not reach the arithmetic operators
+    private static Sql numericGuard(Sql argument) {
+        return Sql.compose(false, "CASE WHEN ", argument, " IS OF TYPE (ONLY INTEGER, ONLY LONG, ONLY FLOAT, "
+                + "ONLY DOUBLE, ONLY NUMBER) THEN ", argument, " ELSE null END");
     }
 
     private String attribute(String name) {
