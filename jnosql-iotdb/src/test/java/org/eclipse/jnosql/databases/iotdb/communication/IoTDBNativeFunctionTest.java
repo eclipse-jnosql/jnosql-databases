@@ -22,7 +22,7 @@ import org.eclipse.jnosql.communication.function.FunctionArgument;
 import org.eclipse.jnosql.communication.function.NativeFunction;
 import org.eclipse.jnosql.communication.semistructured.CriteriaCondition;
 import org.eclipse.jnosql.communication.semistructured.CriteriaOperand;
-import org.eclipse.jnosql.communication.semistructured.DefaultDeleteQuery;
+import org.eclipse.jnosql.communication.semistructured.NativeFunctionQueries;
 import org.eclipse.jnosql.communication.semistructured.DefaultSelectQuery;
 import org.eclipse.jnosql.communication.semistructured.Element;
 import org.eclipse.jnosql.communication.semistructured.SelectQuery;
@@ -352,7 +352,7 @@ class IoTDBNativeFunctionTest {
         @Test
         @DisplayName("DELETE accepts only temporal comparisons, never an attribute reference")
         void shouldRejectReferenceInDelete() {
-            var query = new DefaultDeleteQuery(TABLE,
+            var query = NativeFunctionQueries.delete(TABLE,
                     CriteriaCondition.lt(Element.of("stock", ReferenceToken.of("minimumStock"))), List.of());
 
             assertThatThrownBy(() -> IoTDBQueryConverter.delete(query))
