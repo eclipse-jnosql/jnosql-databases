@@ -288,7 +288,7 @@ class QuestDBNativeFunctionTest {
         return Stream.of(
                 Arguments.of("attribute comparison",
                         CriteriaCondition.lt(Element.of("stock", ReferenceToken.of("minimumStock"))),
-                        "(\"stock\" < \"minimumStock\")", List.of()),
+                        "(\"stock\" < \"minimumStock\" AND \"stock\" IS NOT NULL AND \"minimumStock\" IS NOT NULL)", List.of()),
                 Arguments.of("MULTIPLY",
                         compare(fn("MULTIPLY", attr("price"), attr("quantity")), Condition.GREATER_THAN, 1000),
                         "((\"price\" * \"quantity\") > $1)", List.of(1000L)),
