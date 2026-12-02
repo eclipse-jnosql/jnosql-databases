@@ -202,11 +202,14 @@ final class NativeFunctionFilter {
     }
 
     private static Object expression(CriteriaOperand operand) {
-        return switch (operand) {
-            case CriteriaOperand.Attribute attribute -> attribute(attribute.name());
-            case CriteriaOperand.Constant constant -> constantExpression(constant);
-            case CriteriaOperand.Function function -> function(function.function(), 0);
-        };
+        if (operand instanceof CriteriaOperand.Attribute attribute) {
+            return attribute(attribute.name());
+        }
+        if (operand instanceof CriteriaOperand.Constant constant) {
+            return constantExpression(constant);
+        }
+        var function = (CriteriaOperand.Function) operand;
+        return function(function.function(), 0);
     }
 
     private static Object constantExpression(CriteriaOperand.Constant constant) {
@@ -229,12 +232,14 @@ final class NativeFunctionFilter {
      * @throws UnsupportedOperationException when the content cannot be translated
      */
     static Object calculated(Object content) {
-        return switch (content) {
-            case ReferenceToken reference -> attribute(reference.value());
-            case NativeFunction function -> function(function, 0);
-            default -> throw new UnsupportedOperationException("The " + DATABASE
+        if (content instanceof ReferenceToken reference) {
+            return attribute(reference.value());
+        }
+        if (content instanceof NativeFunction function) {
+            return function(function, 0);
+        }
+        throw new UnsupportedOperationException("The " + DATABASE
                     + " driver cannot translate the assignment " + content);
-        };
     }
 
     private static Object function(NativeFunction function, int depth) {
@@ -307,20 +312,23 @@ final class NativeFunctionFilter {
     }
 
     private static Object value(FunctionArgument argument) {
-        return switch (argument) {
-            case FunctionArgument.Literal literal -> literal.value();
-            case FunctionArgument.ValueArgument value -> value.value().get();
-            case FunctionArgument.EvaluableArgument nested -> nested.function().get();
-            default -> null;
-        };
+        if (argument instanceof FunctionArgument.Literal literal) {
+            return literal.value();
+        }
+        if (argument instanceof FunctionArgument.ValueArgument value) {
+            return value.value().get();
+        }
+        if (argument instanceof FunctionArgument.EvaluableArgument nested) {
+            return nested.function().get();
+        }
+        return null;
     }
 
     private static boolean isZero(Object value) {
-        return switch (value) {
-            case BigDecimal decimal -> decimal.signum() == 0;
-            case Number number -> number.doubleValue() == 0D;
-            case null, default -> false;
-        };
+        if (value instanceof BigDecimal decimal) {
+            return decimal.signum() == 0;
+        }
+        return value instanceof Number number && number.doubleValue() == 0D;
     }
 
     private static boolean isFractional(FunctionArgument argument) {
@@ -368,19 +376,16 @@ final class NativeFunctionFilter {
 
     private static Object argument(FunctionSignature function, int index, ArgumentType type,
                                    FunctionArgument argument, int depth) {
-        return switch (argument) {
-            case FunctionArgument.AttributePath path -> {
-                if (type == ArgumentType.INTEGER) {
-                    throw unsupportedLength(function);
-                }
-                yield switch (type) {
-                    case STRING -> stringAttribute(path.path());
-                    case NUMERIC -> function instanceof ScalarOperation ? numericAttribute(path.path())
-                            : attribute(path.path());
-                    default -> attribute(path.path());
-                };
+        if (argument instanceof FunctionArgument.AttributePath path) {
+            if (type == ArgumentType.INTEGER) {
+                throw unsupportedLength(function);
             }
-            return type == ArgumentType.STRING ? stringAttribute(path.path()) : attribute(path.path());
+            return switch (type) {
+                case STRING -> stringAttribute(path.path());
+                case NUMERIC -> function instanceof ScalarOperation ? numericAttribute(path.path())
+                        : attribute(path.path());
+                default -> attribute(path.path());
+            };
         }
         if (argument instanceof FunctionArgument.NativeArgument nested) {
             if (type == ArgumentType.INTEGER && !"LENGTH".equals(nested.function().name().toUpperCase(
