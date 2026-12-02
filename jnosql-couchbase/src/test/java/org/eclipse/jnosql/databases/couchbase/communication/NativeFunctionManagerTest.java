@@ -19,6 +19,7 @@ import com.couchbase.client.java.Cluster;
 import com.couchbase.client.java.query.QueryOptions;
 import com.couchbase.client.java.query.QueryResult;
 import org.eclipse.jnosql.communication.Condition;
+import org.eclipse.jnosql.communication.ReferenceToken;
 import org.eclipse.jnosql.communication.Value;
 import org.eclipse.jnosql.communication.function.FunctionArgument;
 import org.eclipse.jnosql.communication.function.NativeFunction;
@@ -241,6 +242,152 @@ class NativeFunctionManagerTest {
         }
 
         private void verifyNoQuery() {
+            verify(cluster).bucket("bucket");
+            verifyNoMoreInteractions(cluster);
+        }
+    }
+
+    @Nested
+    @DisplayName("Given scalar operations and calculated updates")
+    class ScalarOperations {
+
+        static Stream<Arguments> conditions() {
+            return Stream.of(
+                    Arguments.of(CriteriaCondition.lt(Element.of("stock", ReferenceToken.of("minimumStock"))),
+                            "`stock` < `minimumStock`", "{}"),
+                    Arguments.of(CriteriaCondition.of(function("MULTIPLY", attribute("price"), attribute("quantity")),
+                            Condition.GREATER_THAN, constant(1000)), "(`price` * `quantity`) > $p0", "{\"$p0\":1000}"),
+                    Arguments.of(CriteriaCondition.of(function("CONCAT", attribute("firstName"),
+                            FunctionArgument.literal(" ")), Condition.EQUALS, constant("Ota ")),
+                            "(`firstName` || $p0) = $p1", "{\"$p0\":\" \",\"$p1\":\"Ota \"}"),
+                    Arguments.of(CriteriaCondition.of(function("LIKE", attribute("code"),
+                            FunctionArgument.literal("ABC!_%"), FunctionArgument.literal("!")),
+                            Condition.EQUALS, constant(true)), "`code` LIKE $p0 ESCAPE '!'", "{\"$p0\":\"ABC!_%\"}"));
+        }
+
+        @ParameterizedTest
+        @MethodSource("conditions")
+        @DisplayName("Select and count reach the cluster with the native statement and bound parameters")
+        void shouldSelectAndCount(CriteriaCondition condition, String fragment, String params) {
+            manager.select(select(condition)).toList();
+
+            captureWithParameters();
+            assertSoftly(soft -> {
+                soft.assertThat(statement).startsWithIgnoringCase("SELECT").contains(fragment);
+                soft.assertThat(parameters.toString()).isEqualTo(params);
+            });
+        }
+
+        @ParameterizedTest
+        @MethodSource("conditions")
+        void shouldCount(CriteriaCondition condition, String fragment, String params) {
+            manager.count(new DefaultSelectQuery(0, 0, "person", List.of(), List.of(), condition, true));
+
+            captureWithParameters();
+            assertSoftly(soft -> {
+                soft.assertThat(statement).contains("COUNT").contains(fragment);
+                soft.assertThat(parameters.toString()).isEqualTo(params);
+            });
+        }
+
+        @ParameterizedTest
+        @MethodSource("conditions")
+        void shouldDelete(CriteriaCondition condition, String fragment, String params) {
+            manager.delete(new DefaultDeleteQuery("person", condition, List.of()));
+
+            captureWithParameters();
+            assertSoftly(soft -> {
+                soft.assertThat(statement).startsWithIgnoringCase("SELECT").contains(fragment);
+                soft.assertThat(parameters.toString()).isEqualTo(params);
+            });
+        }
+
+        @Test
+        @DisplayName("A calculated update is sent as a single SQL++ UPDATE")
+        void shouldCalculateUpdate() {
+            var sets = List.of(
+                    Element.of("stock", NativeFunction.of("SUBTRACT", attribute("stock"), FunctionArgument.literal(1))),
+                    Element.of("name", "Ota"));
+
+            manager.update(new DefaultUpdateQuery("person", sets, CriteriaCondition.eq(Element.of("id", 7))));
+
+            captureWithParameters();
+            assertSoftly(soft -> {
+                soft.assertThat(statement).startsWithIgnoringCase("UPDATE")
+                        .contains("SET d.`stock` = (d.`stock` - $p0), d.`name` = $p1 WHERE d.`id` = $p2");
+                soft.assertThat(parameters.toString()).isEqualTo("{\"$p0\":1,\"$p1\":\"Ota\",\"$p2\":7}");
+            });
+        }
+
+        @Test
+        @DisplayName("A calculated assignment can use an existing function")
+        void shouldAssignFunction() {
+            manager.update(new DefaultUpdateQuery("person", List.of(Element.of("name",
+                    NativeFunction.of("UPPER", attribute("name")))), CriteriaCondition.eq(Element.of("id", 7))));
+
+            captureWithParameters();
+            assertSoftly(soft -> soft.assertThat(statement).contains("SET d.`name` = UPPER(d.`name`) WHERE"));
+        }
+
+        @Test
+        @DisplayName("An ordinary update keeps binding the values")
+        void shouldKeepOrdinaryUpdate() {
+            manager.update(new DefaultUpdateQuery("person", List.of(Element.of("name", "Ota")),
+                    CriteriaCondition.eq(Element.of("id", 7))));
+
+            captureWithParameters();
+            assertSoftly(soft -> {
+                soft.assertThat(statement).contains("SET d.`name` = $p0 WHERE d.`id` = $p1");
+                soft.assertThat(parameters.toString()).isEqualTo("{\"$p0\":\"Ota\",\"$p1\":7}");
+            });
+        }
+
+        static Stream<Arguments> rejectedUpdates() {
+            var where = CriteriaCondition.eq(Element.of("id", 7));
+            var stock = new FunctionArgument.AttributePath("stock");
+            return Stream.of(
+                    Arguments.of(List.of(Element.of("stock", NativeFunction.of("DIVIDE", stock,
+                            FunctionArgument.literal(2)))), where),
+                    Arguments.of(List.of(Element.of("a", ReferenceToken.of("b")),
+                            Element.of("b", ReferenceToken.of("a"))), where),
+                    Arguments.of(List.of(Element.of("a", 1), Element.of("b", NativeFunction.of("SOUNDEX", stock))),
+                            where),
+                    Arguments.of(List.of(Element.of("a", 1)), CriteriaCondition.of(function("DIVIDE",
+                            attribute("x"), attribute("y")), Condition.EQUALS, constant(1))));
+        }
+
+        @ParameterizedTest
+        @MethodSource("rejectedUpdates")
+        @DisplayName("An unsupported assignment or predicate is rejected before any query")
+        void shouldRejectUpdate(List<Element> sets, CriteriaCondition where) {
+            assertThatThrownBy(() -> manager.update(new DefaultUpdateQuery("person", sets, where)))
+                    .isInstanceOf(UnsupportedOperationException.class);
+            verify(cluster).bucket("bucket");
+            verifyNoMoreInteractions(cluster);
+        }
+
+        static Stream<CriteriaCondition> rejectedConditions() {
+            return Stream.of(
+                    CriteriaCondition.of(function("DIVIDE", attribute("a"), attribute("b")), Condition.EQUALS,
+                            constant(1)),
+                    CriteriaCondition.of(function("LIKE", attribute("a"), attribute("p"),
+                            FunctionArgument.literal("!")), Condition.EQUALS, constant(true)),
+                    CriteriaCondition.of(function("UPPER", attribute("a")), Condition.IN,
+                            constant(List.of(ReferenceToken.of("b")))));
+        }
+
+        @ParameterizedTest
+        @MethodSource("rejectedConditions")
+        @DisplayName("Unsupported scalar predicates never reach the cluster")
+        void shouldRejectPredicates(CriteriaCondition condition) {
+            assertSoftly(soft -> {
+                soft.assertThatThrownBy(() -> manager.select(select(condition)))
+                        .isInstanceOf(UnsupportedOperationException.class);
+                soft.assertThatThrownBy(() -> manager.count(select(condition)))
+                        .isInstanceOf(UnsupportedOperationException.class);
+                soft.assertThatThrownBy(() -> manager.delete(new DefaultDeleteQuery("person", condition,
+                        List.of()))).isInstanceOf(UnsupportedOperationException.class);
+            });
             verify(cluster).bucket("bucket");
             verifyNoMoreInteractions(cluster);
         }
