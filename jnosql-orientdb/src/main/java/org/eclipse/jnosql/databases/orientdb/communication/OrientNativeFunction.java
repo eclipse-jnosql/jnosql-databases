@@ -192,11 +192,14 @@ final class OrientNativeFunction {
     }
 
     private String expression(CriteriaOperand operand) {
-        return switch (operand) {
-            case CriteriaOperand.Attribute attribute -> attribute(attribute.name());
-            case CriteriaOperand.Constant constant -> constantExpression(constant);
-            case CriteriaOperand.Function function -> value(function);
-        };
+        if (operand instanceof CriteriaOperand.Attribute attribute) {
+            return attribute(attribute.name());
+        }
+        if (operand instanceof CriteriaOperand.Constant constant) {
+            return constantExpression(constant);
+        }
+        var function = (CriteriaOperand.Function) operand;
+        return value(function);
     }
 
     private String value(CriteriaOperand.Function operand) {
@@ -284,25 +287,35 @@ final class OrientNativeFunction {
     }
 
     private static Object value(FunctionArgument argument) {
-        return switch (argument) {
-            case FunctionArgument.Literal literal -> literal.value();
-            case FunctionArgument.ValueArgument value -> value.value().get();
-            case FunctionArgument.EvaluableArgument nested -> nested.function().get();
-            default -> null;
-        };
+        if (argument instanceof FunctionArgument.Literal literal) {
+            return literal.value();
+        }
+        if (argument instanceof FunctionArgument.ValueArgument value) {
+            return value.value().get();
+        }
+        if (argument instanceof FunctionArgument.EvaluableArgument nested) {
+            return nested.function().get();
+        }
+        return null;
     }
 
     private String operand(ScalarOperation operation, int index, List<FunctionArgument> arguments) {
         var argument = arguments.get(index);
-        return switch (argument) {
-            case FunctionArgument.AttributePath path -> attribute(path.path());
-            case FunctionArgument.NativeArgument nested -> function(nested.function());
-            case FunctionArgument.NamedParameter parameter -> throw new IllegalStateException(
+        if (argument instanceof FunctionArgument.AttributePath path) {
+            return attribute(path.path());
+        }
+        if (argument instanceof FunctionArgument.NativeArgument nested) {
+            return function(nested.function());
+        }
+        if (argument instanceof FunctionArgument.NamedParameter parameter) {
+            throw new IllegalStateException(
                     "Unbound parameter :" + parameter.name() + " in " + operation.name());
-            case FunctionArgument.PositionalParameter parameter -> throw new IllegalStateException(
+        }
+        if (argument instanceof FunctionArgument.PositionalParameter parameter) {
+            throw new IllegalStateException(
                     "Unbound parameter ?" + parameter.position() + " in " + operation.name());
-            default -> number(operation, index, value(argument));
-        };
+        }
+        return number(operation, index, value(argument));
     }
 
     private String number(ScalarOperation operation, int index, Object value) {
@@ -357,11 +370,14 @@ final class OrientNativeFunction {
     }
 
     private String argument(FunctionSignature function, FunctionArgument argument) {
-        return switch (argument) {
-            case FunctionArgument.AttributePath path -> attribute(path.path());
-            case FunctionArgument.NativeArgument nested -> function(nested.function());
-            default -> throw new UnsupportedOperationException("The " + DATABASE + " driver supports only an "
-                    + "attribute or a native function as the argument of " + function.name());
+        if (argument instanceof FunctionArgument.AttributePath path) {
+            return attribute(path.path());
+        }
+        if (argument instanceof FunctionArgument.NativeArgument nested) {
+            return function(nested.function());
+        }
+        throw new UnsupportedOperationException("The " + DATABASE + " driver supports only an "
+                + "attribute or a native function as the argument of " + function.name());
     }
 
     private static String attribute(String name) {
