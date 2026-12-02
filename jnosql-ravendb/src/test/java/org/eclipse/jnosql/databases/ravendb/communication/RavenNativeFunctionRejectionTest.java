@@ -24,7 +24,6 @@ import org.eclipse.jnosql.communication.semistructured.CriteriaCondition;
 import org.eclipse.jnosql.communication.semistructured.CriteriaOperand;
 import org.eclipse.jnosql.communication.semistructured.NativeFunctionQueries;
 import org.eclipse.jnosql.communication.semistructured.DefaultSelectQuery;
-import org.eclipse.jnosql.communication.semistructured.DefaultUpdateQuery;
 import org.eclipse.jnosql.communication.semistructured.Element;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.DisplayName;
@@ -187,7 +186,7 @@ class RavenNativeFunctionRejectionTest {
         @MethodSource("assignments")
         @DisplayName("They are rejected before any session is opened")
         void shouldRejectCalculatedUpdate(Element assignment) {
-            var query = new DefaultUpdateQuery("people", List.of(Element.of("age", 1), assignment),
+            var query = NativeFunctionQueries.update("people", List.of(Element.of("age", 1), assignment),
                     CriteriaCondition.eq(Element.of("name", "x")));
 
             assertSoftly(soft -> soft.assertThatThrownBy(() -> manager.update(query))
