@@ -287,7 +287,7 @@ public class DefaultDynamoDBDatabaseManager implements DynamoDBDatabaseManager {
         var where = query.where().orElseThrow(() -> new UnsupportedOperationException(
                 "A DynamoDB calculated update requires the primary key restriction"));
         var key = DynamoDBUpdateExpression.key(where);
-        var keySchema = getDescribeTableResponse(query.name()).table().keySchema().stream()
+        var keySchema = tables.computeIfAbsent(query.name(), this::getDescribeTableResponse).table().keySchema().stream()
                 .map(KeySchemaElement::attributeName).toList();
         if (key.size() != keySchema.size() || !key.keySet().containsAll(keySchema)) {
             throw new UnsupportedOperationException("A DynamoDB calculated update requires an equality on every "
