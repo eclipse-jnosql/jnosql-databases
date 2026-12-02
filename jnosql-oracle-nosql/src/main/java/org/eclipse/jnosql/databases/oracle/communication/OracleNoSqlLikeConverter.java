@@ -14,6 +14,8 @@
  */
 package org.eclipse.jnosql.databases.oracle.communication;
 
+import org.eclipse.jnosql.communication.driver.LikeEscape;
+
 import java.util.Set;
 
 enum OracleNoSqlLikeConverter {
@@ -45,6 +47,28 @@ enum OracleNoSqlLikeConverter {
                 default:
                     appendEscaped(out, c);
             }
+        }
+        return out.toString();
+    }
+
+    /**
+     * SQL LIKE with an escape character -> pattern bound to Oracle NoSQL regex_like. Every literal is written as a
+     * code point, and the {@code (?s)} flag lets the wildcards match line terminators as SQL LIKE does.
+     *
+     * @param pattern the LIKE pattern
+     * @param escape  the escape character
+     * @return the regular expression
+     * @throws IllegalArgumentException when the escape or the pattern is not valid
+     */
+    String convert(String pattern, String escape) {
+        LikeEscape.requireEscape(escape);
+        var out = new StringBuilder("(?s)");
+        for (var token : LikeEscape.tokenize(pattern, escape)) {
+            out.append(switch (token.kind()) {
+                case ONE -> ".";
+                case MANY -> ".*";
+                case LITERAL -> "\\x{" + Integer.toHexString(token.codePoint()) + "}";
+            });
         }
         return out.toString();
     }
