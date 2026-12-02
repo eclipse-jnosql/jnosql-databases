@@ -24,7 +24,7 @@ import org.eclipse.jnosql.communication.semistructured.CommunicationEntity;
 import org.eclipse.jnosql.communication.semistructured.CriteriaCondition;
 import org.eclipse.jnosql.communication.semistructured.CriteriaOperand;
 import org.eclipse.jnosql.communication.semistructured.DefaultSelectQuery;
-import org.eclipse.jnosql.communication.semistructured.DefaultUpdateQuery;
+import org.eclipse.jnosql.communication.semistructured.NativeFunctionQueries;
 import org.eclipse.jnosql.communication.semistructured.Element;
 import org.junit.jupiter.api.BeforeAll;
 import org.junit.jupiter.api.BeforeEach;
@@ -385,7 +385,7 @@ class ScalarOperationCommunicationIntegrationTest {
         @DisplayName("Calculated assignments are rejected")
         void shouldRejectCalculatedUpdate() {
             var set = Element.of("stock", ReferenceToken.of("minimumStock"));
-            var update = new DefaultUpdateQuery(PRODUCTS, List.of(set), CriteriaCondition.eq(Element.of("code", "XYZ")));
+            var update = NativeFunctionQueries.update(PRODUCTS, List.of(set), CriteriaCondition.eq(Element.of("code", "XYZ")));
 
             assertThatThrownBy(() -> manager.update(update)).isInstanceOf(UnsupportedOperationException.class);
         }
