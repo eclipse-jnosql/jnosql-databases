@@ -253,9 +253,9 @@ class InfluxDBNativeFunctionCommunicationTest {
             var where = CriteriaCondition.eq(Element.of("location", "Lisbon"));
 
             assertSoftly(soft -> {
-                soft.assertThatThrownBy(() -> manager.update(new DefaultUpdateQuery("temperature",
+                soft.assertThatThrownBy(() -> manager.update(NativeFunctionQueries.update("temperature",
                         List.of(calculated), where))).isInstanceOf(UnsupportedOperationException.class);
-                soft.assertThatThrownBy(() -> manager.update(new DefaultUpdateQuery("temperature",
+                soft.assertThatThrownBy(() -> manager.update(NativeFunctionQueries.update("temperature",
                         List.of(Element.of("value", 1), calculated), where)))
                         .isInstanceOf(UnsupportedOperationException.class);
             });
