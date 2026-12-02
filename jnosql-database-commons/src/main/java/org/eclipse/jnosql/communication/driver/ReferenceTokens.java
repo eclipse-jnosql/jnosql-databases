@@ -52,20 +52,23 @@ public final class ReferenceTokens {
     }
 
     private static boolean containsReference(Object content) {
-        return switch (content) {
-            case ReferenceToken ignored -> true;
-            case Value wrapped when !isLazy(wrapped) -> containsReference(content(wrapped));
-            case Map<?, ?> map -> map.values().stream().anyMatch(ReferenceTokens::containsReference);
-            case Iterable<?> items -> {
-                for (Object item : items) {
-                    if (containsReference(item)) {
-                        yield true;
-                    }
+        if (content instanceof ReferenceToken) {
+            return true;
+        }
+        if (content instanceof Value wrapped && !isLazy(wrapped)) {
+            return containsReference(content(wrapped));
+        }
+        if (content instanceof Map<?, ?> map) {
+            return map.values().stream().anyMatch(ReferenceTokens::containsReference);
+        }
+        if (content instanceof Iterable<?> items) {
+            for (Object item : items) {
+                if (containsReference(item)) {
+                    return true;
                 }
-                yield false;
             }
-            case null, default -> false;
-        };
+        }
+        return false;
     }
 
     /**
