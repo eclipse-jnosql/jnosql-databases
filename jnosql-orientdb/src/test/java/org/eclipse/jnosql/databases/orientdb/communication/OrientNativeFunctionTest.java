@@ -390,7 +390,7 @@ class OrientNativeFunctionTest {
             var query = select(CriteriaCondition.lt(Element.of("stock", ReferenceToken.of("minimumStock"))));
 
             assertSoftly(soft -> {
-                soft.assertThat(where(query)).isEqualTo("(stock < minimumStock)");
+                soft.assertThat(where(query)).isEqualTo("(stock < minimumStock AND stock IS NOT NULL AND minimumStock IS NOT NULL)");
                 soft.assertThat(query.params()).isEmpty();
                 soft.assertThat(query.ids()).isEmpty();
             });
