@@ -165,13 +165,14 @@ public class MongoDBDocumentManager implements DatabaseManager {
         var filter = query.condition()
                 .map(DocumentQueryConversor::convert)
                 .orElseGet(BsonDocument::new);
-        var pipeline = NativeFunctionUpdate.pipeline(query.sets());
+        var pipeline = NativeFunctionUpdate.pipeline(query.set());
         MongoCollection<Document> collection = mongoDatabase.getCollection(columnName);
         if (pipeline.isPresent()) {
             collection.updateMany(filter, pipeline.get());
         } else {
-            collection.updateMany(filter, updateDocument(query::sets));
+            collection.updateMany(filter, updateDocument(query::set));
         }
+        return select(query.toSelectQuery()).toList();
     }
 
     @Override
