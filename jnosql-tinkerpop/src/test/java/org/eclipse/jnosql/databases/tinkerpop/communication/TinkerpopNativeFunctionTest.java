@@ -26,7 +26,6 @@ import org.eclipse.jnosql.communication.semistructured.CriteriaCondition;
 import org.eclipse.jnosql.communication.semistructured.CriteriaOperand;
 import org.eclipse.jnosql.communication.semistructured.NativeFunctionQueries;
 import org.eclipse.jnosql.communication.semistructured.DefaultSelectQuery;
-import org.eclipse.jnosql.communication.semistructured.DefaultUpdateQuery;
 import org.eclipse.jnosql.communication.semistructured.Element;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
@@ -333,7 +332,7 @@ class TinkerpopNativeFunctionTest {
                 soft.assertThatThrownBy(() -> manager.count(
                         new DefaultSelectQuery(0, 0, "person", List.of(), List.of(), condition, true)))
                         .isInstanceOf(UnsupportedOperationException.class);
-                soft.assertThatThrownBy(() -> manager.delete(new DefaultDeleteQuery("person", condition, List.of())))
+                soft.assertThatThrownBy(() -> manager.delete(NativeFunctionQueries.delete("person", condition, List.of())))
                         .isInstanceOf(UnsupportedOperationException.class);
             });
             verify(spied, never()).tx();
@@ -359,7 +358,7 @@ class TinkerpopNativeFunctionTest {
         void shouldRejectCalculatedUpdate(Element assignment) {
             var spied = spy(scalarGraph);
             var manager = new DefaultTinkerpopGraphDatabaseManager(spied);
-            var query = new DefaultUpdateQuery("person", List.of(Element.of("last", "z"), assignment),
+            var query = NativeFunctionQueries.update("person", List.of(Element.of("last", "z"), assignment),
                     CriteriaCondition.eq(Element.of("name", "a")));
 
             assertSoftly(soft -> soft.assertThatThrownBy(() -> manager.update(query))
@@ -373,7 +372,7 @@ class TinkerpopNativeFunctionTest {
         void shouldKeepOrdinaryUpdates() {
             var manager = new DefaultTinkerpopGraphDatabaseManager(scalarGraph);
 
-            manager.update(new DefaultUpdateQuery("person", List.of(Element.of("last", "z")),
+            manager.update(NativeFunctionQueries.update("person", List.of(Element.of("last", "z")),
                     CriteriaCondition.eq(Element.of("name", "a"))));
 
             assertThat(scalarGraph.traversal().V().has("name", "a").values("last").next()).isEqualTo("z");
