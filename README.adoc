@@ -27,11 +27,6 @@ Generic Jakarta NoSQL, Jakarta Data, Jakarta Query, and Eclipse JNoSQL APIs shou
 Preserve existing provider-specific information when restructuring.
 ////
 
-[[jakarta-query-compatibility]]
-== Jakarta Query compatibility
-
-Eclipse JNoSQL implements Jakarta Query while respecting each database's native capabilities. See the link:docs/query-capabilities.adoc[Jakarta Query compatibility reference] for query examples and supported features by database, including equivalent Jakarta Data Restriction expressions.
-
 [[key-value]]
 == Key-Value
 
@@ -2976,6 +2971,11 @@ interface PersonRepository extends Neo4JRepository<Person, String> {
     List<Person> findByName(@Param("name") String name);
 }
 ----
+
+[[jakarta-query-compatibility]]
+== Jakarta Query compatibility
+
+Eclipse JNoSQL implements Jakarta Query while respecting each database's native capabilities. See the link:docs/query-capabilities.adoc[Jakarta Query compatibility reference] for query examples and supported features by database, including equivalent Jakarta Data Restriction expressions.
 
 == Getting Help
 
