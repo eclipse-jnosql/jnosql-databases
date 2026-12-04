@@ -77,7 +77,10 @@ SELECT, COUNT and DELETE refer to operations using native expressions, not ordin
 |DELETE|✅|Calculated UPDATE|⚠️
 |===
 
-*Notes:* ASCII only for LOWER/UPPER; division requires a fractional operand and rejects known zero divisors. Repeated update targets and unsupported nested references are rejected; top-level attribute swaps are supported.
+[WARNING]
+====
+ASCII only for LOWER/UPPER; division requires a fractional operand and rejects known zero divisors. Repeated update targets and unsupported nested references are rejected; top-level attribute swaps are supported.
+====
 
 ==== Couchbase
 
@@ -95,7 +98,10 @@ SELECT, COUNT and DELETE refer to operations using native expressions, not ordin
 |DELETE|✅|Calculated UPDATE|⚠️
 |===
 
-*Notes:* Division requires a non-zero value divisor and a fractional operand. Dependent update assignments (including swaps) are rejected.
+[WARNING]
+====
+Division requires a non-zero value divisor and a fractional operand. Dependent update assignments (including swaps) are rejected.
+====
 
 ==== Oracle NoSQL
 
@@ -113,7 +119,10 @@ SELECT, COUNT and DELETE refer to operations using native expressions, not ordin
 |DELETE|✅|Calculated UPDATE|❌
 |===
 
-*Notes:* Integer division is supported; known zero divisors are rejected. CONCAT requires strings.
+[WARNING]
+====
+Integer division is supported; known zero divisors are rejected. CONCAT requires strings.
+====
 
 ==== ArangoDB (Document)
 
@@ -131,7 +140,10 @@ SELECT, COUNT and DELETE refer to operations using native expressions, not ordin
 |DELETE|✅|Calculated UPDATE|⚠️
 |===
 
-*Notes:* Division requires a non-zero value divisor and a fractional operand. Calculated assignments can read original document values, including attribute swaps.
+[WARNING]
+====
+Division requires a non-zero value divisor and a fractional operand. Calculated assignments can read original document values, including attribute swaps.
+====
 
 ==== OrientDB
 
@@ -149,7 +161,10 @@ SELECT, COUNT and DELETE refer to operations using native expressions, not ordin
 |DELETE|✅|Calculated UPDATE|❌
 |===
 
-*Notes:* Division requires a non-zero value divisor and a Double operand; BigDecimal division is rejected. Unsupported null operands are rejected.
+[WARNING]
+====
+Division requires a non-zero value divisor and a Double operand; BigDecimal division is rejected. Unsupported null operands are rejected.
+====
 
 ==== DynamoDB (Document)
 
@@ -167,7 +182,10 @@ SELECT, COUNT and DELETE refer to operations using native expressions, not ordin
 |DELETE|?|Calculated UPDATE|⚠️
 |===
 
-*Notes:* Attribute comparisons in filters only. Updates require full-key equality and support attribute copying and non-nested addition/subtraction; missing items are not created.
+[WARNING]
+====
+Attribute comparisons in filters only. Updates require full-key equality and support attribute copying and non-nested addition/subtraction; missing items are not created.
+====
 
 ==== RavenDB
 
@@ -219,7 +237,10 @@ SELECT, COUNT and DELETE refer to operations using native expressions, not ordin
 |DELETE|✅|Calculated UPDATE|⚠️
 |===
 
-*Notes:* Division requires a non-zero value divisor and a Double operand. Assignments reading another assignment target are rejected.
+[WARNING]
+====
+Division requires a non-zero value divisor and a Double operand. Assignments reading another assignment target are rejected.
+====
 
 ==== Apache TinkerPop
 
@@ -237,7 +258,10 @@ SELECT, COUNT and DELETE refer to operations using native expressions, not ordin
 |DELETE|✅|Calculated UPDATE|❌
 |===
 
-*Notes:* Portable Gremlin support varies by provider. Tested scenarios target TinkerGraph, embedded Neo4j and ArangoDB graph providers.
+[NOTE]
+====
+Portable Gremlin support varies by provider. Tested scenarios target TinkerGraph, embedded Neo4j and ArangoDB graph providers.
+====
 
 === Time-series databases
 
@@ -257,7 +281,10 @@ SELECT, COUNT and DELETE refer to operations using native expressions, not ordin
 |DELETE|❌|Calculated UPDATE|❌
 |===
 
-*Notes:* Division requires a non-zero numeric value divisor and a floating-point operand.
+[WARNING]
+====
+Division requires a non-zero numeric value divisor and a floating-point operand.
+====
 
 ==== Apache IoTDB
 
@@ -275,7 +302,10 @@ SELECT, COUNT and DELETE refer to operations using native expressions, not ordin
 |DELETE|❌|Calculated UPDATE|❌
 |===
 
-*Notes:* Division requires a non-zero numeric value divisor and a floating-point operand.
+[WARNING]
+====
+Division requires a non-zero numeric value divisor and a floating-point operand.
+====
 
 ==== QuestDB
 
@@ -293,7 +323,10 @@ SELECT, COUNT and DELETE refer to operations using native expressions, not ordin
 |DELETE|❌|Calculated UPDATE|⚠️
 |===
 
-*Notes:* Division requires a non-zero numeric value divisor and a floating-point operand. The designated timestamp cannot be updated.
+[WARNING]
+====
+Division requires a non-zero numeric value divisor and a floating-point operand. The designated timestamp cannot be updated.
+====
 
 === Wide-column databases
 
