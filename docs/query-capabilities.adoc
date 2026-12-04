@@ -1,0 +1,551 @@
+= Jakarta Query compatibility
+:toc: auto
+:sectanchors:
+
+Eclipse JNoSQL implements Jakarta Query (JCQL) while respecting the capabilities of each database, as permitted by Jakarta NoSQL. The same compatibility applies to equivalent Jakarta Data Restriction expressions.
+
+Expressions such as `UPPER(:name)` can be evaluated independently of the database. Expressions such as `UPPER(name)` require native database support, which is what the tables below describe. Unsupported native expressions throw `UnsupportedOperationException`.
+
+== Query features
+
+=== Standard functions
+
+[cols="1,2,3",options="header"]
+|===
+|Function |Purpose |Example
+|`ABS` |Absolute numeric value |`ABS(balance) > 100`
+|`LENGTH` |String length |`LENGTH(name) > 5`
+|`LOWER` |Lowercase conversion |`LOWER(name) = 'java'`
+|`UPPER` |Uppercase conversion |`UPPER(name) = 'JAVA'`
+|`LEFT` |Leading characters |`LEFT(code, 3) = 'ABC'`
+|`RIGHT` |Trailing characters |`RIGHT(code, 3) = 'XYZ'`
+|===
+
+=== Attribute comparisons and scalar expressions
+
+[cols="2,3",options="header"]
+|===
+|Feature |Example predicate
+|Attribute comparison |`stock < minimumStock`
+|Addition |`price + tax > 100`
+|Subtraction |`income - expenses > 0`
+|Multiplication |`price * quantity > 1000`
+|Division |`balance / 2.0 > 100`
+|Unary plus and minus |`-balance > 100`, `+balance > 100`
+|String concatenation |`firstName \|\| ' ' \|\| lastName = 'John Smith'`
+|Nested expressions |`ABS(income - expenses) > 100`
+|LIKE ESCAPE |`code LIKE 'ABC!_%' ESCAPE '!'`
+|===
+
+Custom `LIKE ESCAPE` support is separate from ordinary `LIKE`.
+
+=== Query operations and calculated updates
+
+Calculated updates compute new values directly in the database:
+
+[source,sql]
+----
+UPDATE Product SET stock = stock - 1 WHERE id = :id
+----
+
+[source,sql]
+----
+UPDATE Person SET name = UPPER(name) WHERE id = :id
+----
+
+== Database compatibility
+
+✅ Supported · ⚠️ Supported with restrictions · ❌ Unsupported · — Not applicable · ? Not verified in this reference.
+
+SELECT, COUNT and DELETE refer to operations using native expressions, not ordinary CRUD. A ❌ does not mean the database lacks ordinary queries or updates. Support may depend on operand types and combinations; LIKE ESCAPE requires an independently available pattern and escape value. Native IN and BETWEEN generally require constant right-hand operands.
+
+=== Document databases
+
+==== MongoDB
+
+[cols="2,1,2,1",options="header"]
+|===
+|Feature |Support |Feature |Support
+|ABS|✅|LENGTH|✅
+|LOWER|⚠️|UPPER|⚠️
+|LEFT|✅|RIGHT|✅
+|Attribute comparison|✅|Addition (`+`)|✅
+|Subtraction (`-`)|✅|Multiplication (`*`)|✅
+|Division (`/`)|⚠️|Unary plus / minus|✅
+|String concatenation|✅|LIKE ESCAPE|⚠️
+|SELECT|✅|COUNT|✅
+|DELETE|✅|Calculated UPDATE|⚠️
+|===
+
+*Notes:* ASCII only for LOWER/UPPER; division requires a fractional operand and rejects known zero divisors. Repeated update targets and unsupported nested references are rejected; top-level attribute swaps are supported.
+
+==== Couchbase
+
+[cols="2,1,2,1",options="header"]
+|===
+|Feature |Support |Feature |Support
+|ABS|✅|LENGTH|✅
+|LOWER|✅|UPPER|✅
+|LEFT|✅|RIGHT|✅
+|Attribute comparison|✅|Addition (`+`)|✅
+|Subtraction (`-`)|✅|Multiplication (`*`)|✅
+|Division (`/`)|⚠️|Unary plus / minus|✅
+|String concatenation|✅|LIKE ESCAPE|⚠️
+|SELECT|✅|COUNT|✅
+|DELETE|✅|Calculated UPDATE|⚠️
+|===
+
+*Notes:* Division requires a non-zero value divisor and a fractional operand. Dependent update assignments (including swaps) are rejected.
+
+==== Oracle NoSQL
+
+[cols="2,1,2,1",options="header"]
+|===
+|Feature |Support |Feature |Support
+|ABS|✅|LENGTH|✅
+|LOWER|✅|UPPER|✅
+|LEFT|✅|RIGHT|✅
+|Attribute comparison|✅|Addition (`+`)|✅
+|Subtraction (`-`)|✅|Multiplication (`*`)|✅
+|Division (`/`)|⚠️|Unary plus / minus|✅
+|String concatenation|✅|LIKE ESCAPE|⚠️
+|SELECT|✅|COUNT|✅
+|DELETE|✅|Calculated UPDATE|❌
+|===
+
+*Notes:* Integer division is supported; known zero divisors are rejected. CONCAT requires strings.
+
+==== ArangoDB (Document)
+
+[cols="2,1,2,1",options="header"]
+|===
+|Feature |Support |Feature |Support
+|ABS|✅|LENGTH|✅
+|LOWER|✅|UPPER|✅
+|LEFT|✅|RIGHT|✅
+|Attribute comparison|✅|Addition (`+`)|✅
+|Subtraction (`-`)|✅|Multiplication (`*`)|✅
+|Division (`/`)|⚠️|Unary plus / minus|✅
+|String concatenation|✅|LIKE ESCAPE|⚠️
+|SELECT|✅|COUNT|✅
+|DELETE|✅|Calculated UPDATE|⚠️
+|===
+
+*Notes:* Division requires a non-zero value divisor and a fractional operand. Calculated assignments can read original document values, including attribute swaps.
+
+==== OrientDB
+
+[cols="2,1,2,1",options="header"]
+|===
+|Feature |Support |Feature |Support
+|ABS|✅|LENGTH|❌
+|LOWER|✅|UPPER|✅
+|LEFT|❌|RIGHT|❌
+|Attribute comparison|⚠️|Addition (`+`)|❌
+|Subtraction (`-`)|❌|Multiplication (`*`)|✅
+|Division (`/`)|⚠️|Unary plus / minus|✅
+|String concatenation|❌|LIKE ESCAPE|⚠️
+|SELECT|✅|COUNT|✅
+|DELETE|✅|Calculated UPDATE|❌
+|===
+
+*Notes:* Division requires a non-zero value divisor and a Double operand; BigDecimal division is rejected. Unsupported null operands are rejected.
+
+==== DynamoDB (Document)
+
+[cols="2,1,2,1",options="header"]
+|===
+|Feature |Support |Feature |Support
+|ABS|❌|LENGTH|❌
+|LOWER|❌|UPPER|❌
+|LEFT|❌|RIGHT|❌
+|Attribute comparison|⚠️|Addition (`+`)|❌
+|Subtraction (`-`)|❌|Multiplication (`*`)|❌
+|Division (`/`)|❌|Unary plus / minus|❌
+|String concatenation|❌|LIKE ESCAPE|❌
+|SELECT|⚠️|COUNT|?
+|DELETE|?|Calculated UPDATE|⚠️
+|===
+
+*Notes:* Attribute comparisons in filters only. Updates require full-key equality and support attribute copying and non-nested addition/subtraction; missing items are not created.
+
+==== RavenDB
+
+[cols="2,1,2,1",options="header"]
+|===
+|Feature |Support |Feature |Support
+|ABS|❌|LENGTH|❌
+|LOWER|❌|UPPER|❌
+|LEFT|❌|RIGHT|❌
+|Attribute comparison|❌|Addition (`+`)|❌
+|Subtraction (`-`)|❌|Multiplication (`*`)|❌
+|Division (`/`)|❌|Unary plus / minus|❌
+|String concatenation|❌|LIKE ESCAPE|❌
+|SELECT|❌|COUNT|❌
+|DELETE|❌|Calculated UPDATE|❌
+|===
+
+==== CouchDB
+
+[cols="2,1,2,1",options="header"]
+|===
+|Feature |Support |Feature |Support
+|ABS|❌|LENGTH|❌
+|LOWER|❌|UPPER|❌
+|LEFT|❌|RIGHT|❌
+|Attribute comparison|❌|Addition (`+`)|❌
+|Subtraction (`-`)|❌|Multiplication (`*`)|❌
+|Division (`/`)|❌|Unary plus / minus|❌
+|String concatenation|❌|LIKE ESCAPE|❌
+|SELECT|❌|COUNT|❌
+|DELETE|❌|Calculated UPDATE|❌
+|===
+
+=== Graph databases
+
+==== Neo4j (dedicated driver)
+
+[cols="2,1,2,1",options="header"]
+|===
+|Feature |Support |Feature |Support
+|ABS|✅|LENGTH|✅
+|LOWER|✅|UPPER|✅
+|LEFT|❌|RIGHT|❌
+|Attribute comparison|✅|Addition (`+`)|✅
+|Subtraction (`-`)|✅|Multiplication (`*`)|✅
+|Division (`/`)|⚠️|Unary plus / minus|✅
+|String concatenation|✅|LIKE ESCAPE|⚠️
+|SELECT|✅|COUNT|✅
+|DELETE|✅|Calculated UPDATE|⚠️
+|===
+
+*Notes:* Division requires a non-zero value divisor and a Double operand. Assignments reading another assignment target are rejected.
+
+==== Apache TinkerPop
+
+[cols="2,1,2,1",options="header"]
+|===
+|Feature |Support |Feature |Support
+|ABS|❌|LENGTH|❌
+|LOWER|❌|UPPER|❌
+|LEFT|❌|RIGHT|❌
+|Attribute comparison|✅|Addition (`+`)|❌
+|Subtraction (`-`)|❌|Multiplication (`*`)|❌
+|Division (`/`)|❌|Unary plus / minus|❌
+|String concatenation|✅|LIKE ESCAPE|⚠️
+|SELECT|✅|COUNT|✅
+|DELETE|✅|Calculated UPDATE|❌
+|===
+
+*Notes:* Portable Gremlin support varies by provider. Tested scenarios target TinkerGraph, embedded Neo4j and ArangoDB graph providers.
+
+=== Time-series databases
+
+==== InfluxDB 3
+
+[cols="2,1,2,1",options="header"]
+|===
+|Feature |Support |Feature |Support
+|ABS|✅|LENGTH|✅
+|LOWER|✅|UPPER|✅
+|LEFT|✅|RIGHT|✅
+|Attribute comparison|✅|Addition (`+`)|✅
+|Subtraction (`-`)|✅|Multiplication (`*`)|✅
+|Division (`/`)|⚠️|Unary plus / minus|✅
+|String concatenation|✅|LIKE ESCAPE|⚠️
+|SELECT|✅|COUNT|✅
+|DELETE|❌|Calculated UPDATE|❌
+|===
+
+*Notes:* Division requires a non-zero numeric value divisor and a floating-point operand.
+
+==== Apache IoTDB
+
+[cols="2,1,2,1",options="header"]
+|===
+|Feature |Support |Feature |Support
+|ABS|✅|LENGTH|❌
+|LOWER|✅|UPPER|✅
+|LEFT|❌|RIGHT|❌
+|Attribute comparison|✅|Addition (`+`)|✅
+|Subtraction (`-`)|✅|Multiplication (`*`)|✅
+|Division (`/`)|⚠️|Unary plus / minus|✅
+|String concatenation|✅|LIKE ESCAPE|⚠️
+|SELECT|✅|COUNT|✅
+|DELETE|❌|Calculated UPDATE|❌
+|===
+
+*Notes:* Division requires a non-zero numeric value divisor and a floating-point operand.
+
+==== QuestDB
+
+[cols="2,1,2,1",options="header"]
+|===
+|Feature |Support |Feature |Support
+|ABS|✅|LENGTH|✅
+|LOWER|✅|UPPER|✅
+|LEFT|✅|RIGHT|✅
+|Attribute comparison|✅|Addition (`+`)|✅
+|Subtraction (`-`)|✅|Multiplication (`*`)|✅
+|Division (`/`)|⚠️|Unary plus / minus|✅
+|String concatenation|✅|LIKE ESCAPE|❌
+|SELECT|✅|COUNT|✅
+|DELETE|❌|Calculated UPDATE|⚠️
+|===
+
+*Notes:* Division requires a non-zero numeric value divisor and a floating-point operand. The designated timestamp cannot be updated.
+
+=== Wide-column databases
+
+==== Cassandra
+
+[cols="2,1,2,1",options="header"]
+|===
+|Feature |Support |Feature |Support
+|ABS|❌|LENGTH|❌
+|LOWER|❌|UPPER|❌
+|LEFT|❌|RIGHT|❌
+|Attribute comparison|❌|Addition (`+`)|❌
+|Subtraction (`-`)|❌|Multiplication (`*`)|❌
+|Division (`/`)|❌|Unary plus / minus|❌
+|String concatenation|❌|LIKE ESCAPE|❌
+|SELECT|❌|COUNT|❌
+|DELETE|❌|Calculated UPDATE|❌
+|===
+
+==== ScyllaDB
+
+[cols="2,1,2,1",options="header"]
+|===
+|Feature |Support |Feature |Support
+|ABS|❌|LENGTH|❌
+|LOWER|❌|UPPER|❌
+|LEFT|❌|RIGHT|❌
+|Attribute comparison|❌|Addition (`+`)|❌
+|Subtraction (`-`)|❌|Multiplication (`*`)|❌
+|Division (`/`)|❌|Unary plus / minus|❌
+|String concatenation|❌|LIKE ESCAPE|❌
+|SELECT|❌|COUNT|❌
+|DELETE|❌|Calculated UPDATE|❌
+|===
+
+==== HBase
+
+[cols="2,1,2,1",options="header"]
+|===
+|Feature |Support |Feature |Support
+|ABS|❌|LENGTH|❌
+|LOWER|❌|UPPER|❌
+|LEFT|❌|RIGHT|❌
+|Attribute comparison|❌|Addition (`+`)|❌
+|Subtraction (`-`)|❌|Multiplication (`*`)|❌
+|Division (`/`)|❌|Unary plus / minus|❌
+|String concatenation|❌|LIKE ESCAPE|❌
+|SELECT|❌|COUNT|❌
+|DELETE|❌|Calculated UPDATE|❌
+|===
+
+=== Search engines
+
+==== Elasticsearch
+
+[cols="2,1,2,1",options="header"]
+|===
+|Feature |Support |Feature |Support
+|ABS|❌|LENGTH|❌
+|LOWER|❌|UPPER|❌
+|LEFT|❌|RIGHT|❌
+|Attribute comparison|❌|Addition (`+`)|❌
+|Subtraction (`-`)|❌|Multiplication (`*`)|❌
+|Division (`/`)|❌|Unary plus / minus|❌
+|String concatenation|❌|LIKE ESCAPE|❌
+|SELECT|❌|COUNT|❌
+|DELETE|❌|Calculated UPDATE|❌
+|===
+
+==== Solr
+
+[cols="2,1,2,1",options="header"]
+|===
+|Feature |Support |Feature |Support
+|ABS|❌|LENGTH|❌
+|LOWER|❌|UPPER|❌
+|LEFT|❌|RIGHT|❌
+|Attribute comparison|❌|Addition (`+`)|❌
+|Subtraction (`-`)|❌|Multiplication (`*`)|❌
+|Division (`/`)|❌|Unary plus / minus|❌
+|String concatenation|❌|LIKE ESCAPE|❌
+|SELECT|❌|COUNT|❌
+|DELETE|❌|Calculated UPDATE|❌
+|===
+
+=== Vector databases
+
+==== Milvus
+
+[cols="2,1,2,1",options="header"]
+|===
+|Feature |Support |Feature |Support
+|ABS|❌|LENGTH|❌
+|LOWER|❌|UPPER|❌
+|LEFT|❌|RIGHT|❌
+|Attribute comparison|❌|Addition (`+`)|❌
+|Subtraction (`-`)|❌|Multiplication (`*`)|❌
+|Division (`/`)|❌|Unary plus / minus|❌
+|String concatenation|❌|LIKE ESCAPE|❌
+|SELECT|❌|COUNT|❌
+|DELETE|❌|Calculated UPDATE|❌
+|===
+
+==== Qdrant
+
+[cols="2,1,2,1",options="header"]
+|===
+|Feature |Support |Feature |Support
+|ABS|❌|LENGTH|❌
+|LOWER|❌|UPPER|❌
+|LEFT|❌|RIGHT|❌
+|Attribute comparison|❌|Addition (`+`)|❌
+|Subtraction (`-`)|❌|Multiplication (`*`)|❌
+|Division (`/`)|❌|Unary plus / minus|❌
+|String concatenation|❌|LIKE ESCAPE|❌
+|SELECT|❌|COUNT|❌
+|DELETE|❌|Calculated UPDATE|❌
+|===
+
+==== Weaviate
+
+[cols="2,1,2,1",options="header"]
+|===
+|Feature |Support |Feature |Support
+|ABS|❌|LENGTH|❌
+|LOWER|❌|UPPER|❌
+|LEFT|❌|RIGHT|❌
+|Attribute comparison|❌|Addition (`+`)|❌
+|Subtraction (`-`)|❌|Multiplication (`*`)|❌
+|Division (`/`)|❌|Unary plus / minus|❌
+|String concatenation|❌|LIKE ESCAPE|❌
+|SELECT|❌|COUNT|❌
+|DELETE|❌|Calculated UPDATE|❌
+|===
+
+=== Key-value databases
+
+==== Hazelcast
+
+[cols="2,1,2,1",options="header"]
+|===
+|Feature |Support |Feature |Support
+|ABS|—|LENGTH|—
+|LOWER|—|UPPER|—
+|LEFT|—|RIGHT|—
+|Attribute comparison|—|Addition (`+`)|—
+|Subtraction (`-`)|—|Multiplication (`*`)|—
+|Division (`/`)|—|Unary plus / minus|—
+|String concatenation|—|LIKE ESCAPE|—
+|SELECT|—|COUNT|—
+|DELETE|—|Calculated UPDATE|—
+|===
+
+==== Infinispan
+
+[cols="2,1,2,1",options="header"]
+|===
+|Feature |Support |Feature |Support
+|ABS|—|LENGTH|—
+|LOWER|—|UPPER|—
+|LEFT|—|RIGHT|—
+|Attribute comparison|—|Addition (`+`)|—
+|Subtraction (`-`)|—|Multiplication (`*`)|—
+|Division (`/`)|—|Unary plus / minus|—
+|String concatenation|—|LIKE ESCAPE|—
+|SELECT|—|COUNT|—
+|DELETE|—|Calculated UPDATE|—
+|===
+
+==== Memcached
+
+[cols="2,1,2,1",options="header"]
+|===
+|Feature |Support |Feature |Support
+|ABS|—|LENGTH|—
+|LOWER|—|UPPER|—
+|LEFT|—|RIGHT|—
+|Attribute comparison|—|Addition (`+`)|—
+|Subtraction (`-`)|—|Multiplication (`*`)|—
+|Division (`/`)|—|Unary plus / minus|—
+|String concatenation|—|LIKE ESCAPE|—
+|SELECT|—|COUNT|—
+|DELETE|—|Calculated UPDATE|—
+|===
+
+==== Redis
+
+[cols="2,1,2,1",options="header"]
+|===
+|Feature |Support |Feature |Support
+|ABS|—|LENGTH|—
+|LOWER|—|UPPER|—
+|LEFT|—|RIGHT|—
+|Attribute comparison|—|Addition (`+`)|—
+|Subtraction (`-`)|—|Multiplication (`*`)|—
+|Division (`/`)|—|Unary plus / minus|—
+|String concatenation|—|LIKE ESCAPE|—
+|SELECT|—|COUNT|—
+|DELETE|—|Calculated UPDATE|—
+|===
+
+==== Riak
+
+[cols="2,1,2,1",options="header"]
+|===
+|Feature |Support |Feature |Support
+|ABS|—|LENGTH|—
+|LOWER|—|UPPER|—
+|LEFT|—|RIGHT|—
+|Attribute comparison|—|Addition (`+`)|—
+|Subtraction (`-`)|—|Multiplication (`*`)|—
+|Division (`/`)|—|Unary plus / minus|—
+|String concatenation|—|LIKE ESCAPE|—
+|SELECT|—|COUNT|—
+|DELETE|—|Calculated UPDATE|—
+|===
+
+==== Valkey
+
+[cols="2,1,2,1",options="header"]
+|===
+|Feature |Support |Feature |Support
+|ABS|—|LENGTH|—
+|LOWER|—|UPPER|—
+|LEFT|—|RIGHT|—
+|Attribute comparison|—|Addition (`+`)|—
+|Subtraction (`-`)|—|Multiplication (`*`)|—
+|Division (`/`)|—|Unary plus / minus|—
+|String concatenation|—|LIKE ESCAPE|—
+|SELECT|—|COUNT|—
+|DELETE|—|Calculated UPDATE|—
+|===
+
+==== Multi-model key-value interfaces
+
+[cols="2,1,2,1",options="header"]
+|===
+|Feature |Support |Feature |Support
+|ABS|—|LENGTH|—
+|LOWER|—|UPPER|—
+|LEFT|—|RIGHT|—
+|Attribute comparison|—|Addition (`+`)|—
+|Subtraction (`-`)|—|Multiplication (`*`)|—
+|Division (`/`)|—|Unary plus / minus|—
+|String concatenation|—|LIKE ESCAPE|—
+|SELECT|—|COUNT|—
+|DELETE|—|Calculated UPDATE|—
+|===
+
+== References
+
+* https://jakarta.ee/specifications/query/[Jakarta Query]
+* https://jakarta.ee/specifications/nosql/[Jakarta NoSQL]
+* https://jakarta.ee/specifications/data/[Jakarta Data]
+* link:../README.adoc[Database driver documentation]
