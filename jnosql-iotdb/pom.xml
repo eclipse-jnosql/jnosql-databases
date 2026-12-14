@@ -23,7 +23,7 @@
     <description>The Eclipse JNoSQL layer to Apache IoTDB</description>
 
     <properties>
-        <iotdb.version>2.0.11</iotdb.version>
+        <iotdb.version>2.0.12</iotdb.version>
     </properties>
 
     <dependencies>
