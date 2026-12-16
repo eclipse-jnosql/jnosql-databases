@@ -8,6 +8,8 @@ and this project adheres to https://semver.org/spec/v2.0.0.html[Semantic Version
 
 == [Unreleased]
 
+== [1.3.0] - 2026-12-16
+
 === Added
 
 - Added the Qdrant vector database driver (`jnosql-qdrant`) with support for `VectorManager`, `VectorTemplate` and repositories, including `UUID` identifiers and attributes
