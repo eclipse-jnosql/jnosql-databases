@@ -89,7 +89,7 @@ abstract class PopulationTest {
         var poliana = population.save(Human.builder().withAge().withName("Poliana").build());
         var ada = population.save(Human.builder().withAge().withName("Ada").build());
 
-        List<Human> people = population.allHumans();
+        List<Human> people = population.findOrderByNameAsc();
 
         SoftAssertions.assertSoftly(soft -> {
             soft.assertThat(people).isNotNull();

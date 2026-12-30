@@ -16,11 +16,10 @@ package org.eclipse.jnosql.databases.mongodb.integration;
 
 import jakarta.nosql.Column;
 import jakarta.nosql.Embeddable;
-import jakarta.nosql.Id;
 
 import java.util.Map;
 
 @Embeddable
-public record ProgramRecord(@Id String name, @Column Map<String, String> socialMedia) {
+public record ProgramRecord(@Column String name, @Column Map<String, String> socialMedia) {
 
 }

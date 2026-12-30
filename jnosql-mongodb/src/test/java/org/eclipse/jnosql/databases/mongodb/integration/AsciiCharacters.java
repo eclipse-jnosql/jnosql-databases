@@ -24,7 +24,7 @@ import java.util.List;
 import java.util.stream.IntStream;
 
 @Repository
-public interface AsciiCharacters extends DataRepository<AsciiCharacter, Integer> {
+public interface AsciiCharacters extends DataRepository<AsciiCharacter, Long> {
 
     @Save
     List<AsciiCharacter> saveAll(List<AsciiCharacter> characters);

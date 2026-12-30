@@ -16,14 +16,13 @@ package org.eclipse.jnosql.databases.mongodb.integration;
 
 import jakarta.nosql.Column;
 import jakarta.nosql.Embeddable;
-import jakarta.nosql.Id;
 
 import java.util.Map;
 import java.util.Objects;
 
 @Embeddable
 public class MongoDBProgram {
-    @Id
+    @Column
     private String name;
 
     @Column

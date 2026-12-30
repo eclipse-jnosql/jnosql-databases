@@ -17,11 +17,11 @@
 package org.eclipse.jnosql.databases.elasticsearch.integration;
 
 import jakarta.nosql.Column;
-import jakarta.nosql.Entity;
+import jakarta.nosql.Embeddable;
 
 import java.util.Objects;
 
-@Entity
+@Embeddable(Embeddable.EmbeddableType.GROUPING)
 public final class Author {
 
     @Column("name")

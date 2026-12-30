@@ -26,7 +26,7 @@ import java.util.List;
 public interface MagazineRepository extends Neo4JRepository<Magazine, String> {
 
     @Cypher("MATCH (m:Magazine) RETURN m")
-    List<Magazine> findAllByCypher();
+    List<Magazine> find();
 
     @Cypher("MATCH (m:Magazine{title: $title}) RETURN m")
     List<Magazine> findByTitle(@Param("title") String title);

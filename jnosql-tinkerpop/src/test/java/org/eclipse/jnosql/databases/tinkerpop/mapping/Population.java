@@ -24,7 +24,7 @@ import java.util.List;
 public interface Population extends TinkerPopRepository<Human, String> {
 
     @Gremlin("g.V().hasLabel('Human').order().by('name', Order.asc)")
-    List<Human> allHumans();
+    List<Human> findOrderByNameAsc();
 
     @Gremlin("g.V().hasLabel('Human').has('name', @name)")
     List<Human> findByName (@Param("name") String name);
