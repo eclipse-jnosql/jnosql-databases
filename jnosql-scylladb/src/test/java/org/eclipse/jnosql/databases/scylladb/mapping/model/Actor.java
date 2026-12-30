@@ -22,7 +22,7 @@ import java.util.List;
 import java.util.Map;
 
 @Entity
-public class Actor extends Artist {
+public class Actor extends BaseArtist {
 
     @Column
     private Map<String, String> movieCharacter;
