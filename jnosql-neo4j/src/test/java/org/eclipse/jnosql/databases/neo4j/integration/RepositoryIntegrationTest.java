@@ -74,7 +74,7 @@ public class RepositoryIntegrationTest {
             Magazine magazine = repository.save(new Magazine(null, "Effective Java", index));
             assertThat(magazine).isNotNull();
         }
-        var result = repository.findAllByCypher();
+        var result = repository.find();
         SoftAssertions.assertSoftly(soft -> {
             assertThat(result).isNotNull();
             assertThat(result).hasSize(5);
